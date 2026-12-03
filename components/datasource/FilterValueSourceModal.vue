@@ -25,6 +25,8 @@ const props = withDefaults(
   defineProps<{
     open: boolean;
     targetFields: FieldOption[];
+    /** Fields another value source already maps (field → that source's name): listed, not selectable. */
+    takenTargets?: Record<string, string>;
     existingProvider?: FilterValueProvider | null;
     existingMappings?: FilterValueMapping[];
     initialStep?: ConfigurationStep;
@@ -32,6 +34,7 @@ const props = withDefaults(
     originLabel?: string;
   }>(),
   {
+    takenTargets: () => ({}),
     existingProvider: null,
     existingMappings: () => [],
     initialStep: 'source',
@@ -71,8 +74,13 @@ const canApply = computed(() =>
   Boolean(selectedProvider.value) && areFilterValueMappingsValid(mappings.value),
 );
 
+/** Fields this source can still map: the ones no other value source has taken. */
+const freeTargetFields = computed(() =>
+  props.targetFields.filter((field) => !(field.value in props.takenTargets)),
+);
+
 function newMapping(provider: FilterValueProvider): FilterValueMapping {
-  const firstTarget = props.targetFields[0];
+  const firstTarget = freeTargetFields.value[0];
   const matchingProviderField = provider.sourceItem.fields.find((field) =>
     field.name.trim().toLowerCase() === firstTarget?.name.trim().toLowerCase(),
   );
@@ -99,7 +107,7 @@ function reset(): void {
   selectedProvider.value = provider;
   mappings.value = sameAsExisting
     ? props.existingMappings.map((mapping) => ({ ...mapping }))
-    : provider && props.targetFields.length > 0 && provider.sourceItem.fields.length > 0
+    : provider && freeTargetFields.value.length > 0 && provider.sourceItem.fields.length > 0
       ? [newMapping(provider)]
       : [];
   step.value = props.initialStep === 'mapping' && sameAsExisting && props.existingProvider
@@ -120,14 +128,14 @@ function selectSource(selection: SourceCatalogSelection): void {
   const changedProvider = selectedProvider.value?.id !== provider.id;
   if (!changedProvider) return;
   selectedProvider.value = provider;
-  mappings.value = props.targetFields.length > 0 && provider.sourceItem.fields.length > 0
+  mappings.value = freeTargetFields.value.length > 0 && provider.sourceItem.fields.length > 0
     ? [newMapping(provider)]
     : [];
 }
 
 function continueToMappings(): void {
   if (!selectedProvider.value || !canContinue.value) return;
-  if (mappings.value.length === 0 && props.targetFields.length > 0) {
+  if (mappings.value.length === 0 && freeTargetFields.value.length > 0) {
     mappings.value = [newMapping(selectedProvider.value)];
   }
   step.value = 'mapping';
@@ -289,6 +297,7 @@ function save(): void {
                 v-model="mappings"
                 :provider="selectedProvider"
                 :target-fields="targetFields"
+                :taken-targets="takenTargets"
               />
             </div>
           </div>

@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import {
+  groupOutputFields,
   outputCustomMetricRows,
   outputFieldCandidates,
   outputFieldRows,
@@ -16,10 +17,15 @@ import HierarchyFieldModal from './HierarchyFieldModal.vue';
 import BulkFieldCapabilitiesModal from './BulkFieldCapabilitiesModal.vue';
 import ToggleSwitch from './ToggleSwitch.vue';
 
-const props = defineProps<{
-  node: CanvasNode;
-  allNodes: CanvasNode[];
-}>();
+const props = withDefaults(
+  defineProps<{
+    node: CanvasNode;
+    allNodes: CanvasNode[];
+    /** Changing to a new positive value scrolls to the Options and highlights them. */
+    optionsFocusToken?: number;
+  }>(),
+  { optionsFocusToken: 0 },
+);
 
 const emit = defineEmits<{
   close: [];
@@ -68,6 +74,34 @@ const visibleMetricRows = computed(() => {
 });
 
 const visibleFieldCount = computed(() => fieldRows.value.filter((row) => row.visible).length);
+
+/** The listed fields under the entity they come from (Derived Fields last). */
+const fieldGroups = computed(() => groupOutputFields(visibleFieldRows.value));
+
+/* ------------------------- Options pointer ------------------------- */
+
+const OPTIONS_HIGHLIGHT_MS = 2200;
+const optionsSection = ref<HTMLElement | null>(null);
+const optionsHighlighted = ref(false);
+let optionsHighlightTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** Sent here by the Output card's "Add" pill: bring the Options into view and flag them. */
+watch(
+  () => props.optionsFocusToken,
+  async (token) => {
+    if (!token) return;
+    await nextTick();
+    optionsSection.value?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    optionsHighlighted.value = true;
+    clearTimeout(optionsHighlightTimer);
+    optionsHighlightTimer = setTimeout(() => {
+      optionsHighlighted.value = false;
+    }, OPTIONS_HIGHLIGHT_MS);
+  },
+  { immediate: true },
+);
+
+onBeforeUnmount(() => clearTimeout(optionsHighlightTimer));
 
 /** Show all / Hide all act on the rows currently listed, so a search narrows them. */
 function setListedVisibility(visible: boolean): void {
@@ -151,8 +185,25 @@ function onTranslationFileChange(event: Event): void {
     </header>
 
     <div class="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-3">
-      <section class="space-y-1.5 rounded-lg border border-[#E2E2E2] p-3">
-        <span class="block text-sm font-semibold text-[#25262E]">Options</span>
+      <section
+        ref="optionsSection"
+        class="space-y-1.5 rounded-lg border p-3 transition-[background-color,border-color,box-shadow] duration-500"
+        :class="
+          optionsHighlighted
+            ? 'border-[#6F42A5] bg-[#F5F1FC] shadow-[0_0_0_3px_rgba(111,66,165,0.25)]'
+            : 'border-[#E2E2E2]'
+        "
+      >
+        <span class="flex items-center justify-between gap-2 text-sm font-semibold text-[#25262E]">
+          Options
+          <span
+            v-if="optionsHighlighted"
+            class="rounded-full bg-[#3B1770] px-2 py-0.5 text-[10px] font-semibold text-white"
+            role="status"
+          >
+            Add to the output here
+          </span>
+        </span>
         <button
           type="button"
           class="flex w-full items-center gap-1.5 rounded-md border border-[#D8D8D8] px-2.5 py-2 text-left text-sm text-[#25262E] hover:border-[#6F42A5] hover:text-[#6F42A5]"
@@ -243,7 +294,14 @@ function onTranslationFileChange(event: Event): void {
               <span>Label</span>
             </div>
             <ul class="max-h-72 overflow-auto rounded-md border border-[#E2E2E2]">
-              <li v-for="row in visibleFieldRows" :key="row.key" class="border-b border-[#F0F0F0] last:border-b-0">
+              <template v-for="group in fieldGroups" :key="group.entity">
+              <li
+                class="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-[#EAEAEA] bg-[#F7F9FC] px-2.5 py-1 text-[11px] font-semibold text-[#52525B]"
+              >
+                <span class="truncate">{{ group.entity }}</span>
+                <span class="flex-shrink-0 font-medium text-[#9A9A9A]">{{ group.visibleCount }} of {{ group.rows.length }} visible</span>
+              </li>
+              <li v-for="row in group.rows" :key="row.key" class="border-b border-[#F0F0F0] last:border-b-0">
                 <div class="flex items-start gap-2 px-2.5 py-2">
                   <ToggleSwitch
                     size="sm"
@@ -262,7 +320,7 @@ function onTranslationFileChange(event: Event): void {
                         {{ row.origin === 'derived' ? 'Derived' : 'Native' }}
                       </span>
                     </span>
-                    <span class="block truncate text-[11px] text-[#9A9A9A]">{{ row.type }}<template v-if="row.origin === 'native'"> · {{ row.dataEntityLabel }}</template></span>
+                    <span class="block truncate text-[11px] text-[#9A9A9A]">{{ row.type }}</span>
                   </div>
                   <button
                     type="button"
@@ -309,6 +367,7 @@ function onTranslationFileChange(event: Event): void {
                   </template>
                 </div>
               </li>
+              </template>
               <li v-if="visibleFieldRows.length === 0" class="px-2.5 py-4 text-center text-[11px] text-[#7A7A7A]">
                 Connect a table to Output to see its fields here.
               </li>

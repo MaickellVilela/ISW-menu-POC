@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import type { FieldOption } from '~/composables/useDataSourceCanvas';
 import {
-  mappedTargetFields,
+  mappedTargetSources,
   mappingLabel,
   useFilterValueConfiguration,
   type FileFilterValueProvider,
@@ -53,11 +53,11 @@ function findSource(providerId: string | null | undefined) {
 
 const editingSource = computed(() => findSource(editingSourceId.value));
 
-/** A data-source field takes its values from one source, so fields mapped elsewhere are off the list. */
-const modalTargetFields = computed(() => {
-  const taken = mappedTargetFields(sources.value, editingSourceId.value ?? '');
-  return props.targetFields.filter((field) => !taken.has(field.value));
-});
+/**
+ * A data-source field takes its values from one source. Fields mapped by another source stay
+ * in the list, disabled and named after that source, the same as fields used within a source.
+ */
+const takenTargets = computed(() => mappedTargetSources(sources.value, editingSourceId.value ?? ''));
 
 const dialogProvider = computed<FilterValueProvider | null>(
   () => findSource(dialog.value?.providerId)?.provider ?? null,
@@ -201,6 +201,14 @@ function sourceSubtitle(provider: FilterValueProvider): string {
     </div>
 
     <template v-else>
+      <!-- Stays above the list, so it does not move down as value sources are added -->
+      <section class="mt-5 rounded-xl border border-[#E2E2E2] bg-white px-5 py-4">
+        <h2 class="text-sm font-semibold text-[#25262E]">How this is used</h2>
+        <p class="mt-1 text-sm leading-relaxed text-[#667085]">
+          Filter controls query these prepared sources for options, each field from the source it is mapped to. The source output still returns every row until a viewer applies a filter.
+        </p>
+      </section>
+
       <p class="mt-6 text-xs text-[#667085]">
         {{ sources.length }} value source{{ sources.length === 1 ? '' : 's' }} ·
         {{ mappingCount }} mapped field{{ mappingCount === 1 ? '' : 's' }}
@@ -332,18 +340,12 @@ function sourceSubtitle(provider: FilterValueProvider): string {
           </div>
         </div>
       </section>
-
-      <section class="mt-5 rounded-xl border border-[#E2E2E2] bg-[#FAFAFA] p-5">
-        <h2 class="text-sm font-semibold text-[#25262E]">How this is used</h2>
-        <p class="mt-1 text-sm leading-relaxed text-[#667085]">
-          Filter controls query these prepared sources for options, each field from the source it is mapped to. The source output still returns every row until a viewer applies a filter.
-        </p>
-      </section>
     </template>
 
     <FilterValueSourceModal
       :open="showSourceModal"
-      :target-fields="modalTargetFields"
+      :target-fields="targetFields"
+      :taken-targets="takenTargets"
       :existing-provider="editingSource?.provider ?? null"
       :existing-mappings="editingSource?.mappings ?? []"
       :initial-step="sourceModalStep"

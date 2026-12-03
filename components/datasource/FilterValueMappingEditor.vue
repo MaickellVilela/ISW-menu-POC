@@ -7,11 +7,16 @@ import {
   type FilterValueProvider,
 } from '~/composables/useFilterValueConfiguration';
 
-const props = defineProps<{
-  modelValue: FilterValueMapping[];
-  provider: FilterValueProvider;
-  targetFields: FieldOption[];
-}>();
+const props = withDefaults(
+  defineProps<{
+    modelValue: FilterValueMapping[];
+    provider: FilterValueProvider;
+    targetFields: FieldOption[];
+    /** Fields another value source already maps (field → that source's name). */
+    takenTargets?: Record<string, string>;
+  }>(),
+  { takenTargets: () => ({}) },
+);
 
 const emit = defineEmits<{
   'update:modelValue': [mappings: FilterValueMapping[]];
@@ -55,8 +60,18 @@ function updateProviderField(
     : { labelField: (event.target as HTMLSelectElement).value });
 }
 
+/** Fields this source may map: everything no other value source has taken. */
+const freeTargetFields = computed(() =>
+  props.targetFields.filter((field) => !(field.value in props.takenTargets)),
+);
+
+function targetOptionLabel(field: FieldOption): string {
+  const takenBy = props.takenTargets[field.value];
+  return takenBy ? `${field.entity} · ${field.name} — mapped in ${takenBy}` : `${field.entity} · ${field.name}`;
+}
+
 function addMapping(): void {
-  const firstUnusedTarget = props.targetFields.find(
+  const firstUnusedTarget = freeTargetFields.value.find(
     (field) => !usedTargetFields.value.has(field.value),
   );
   emit('update:modelValue', [
@@ -130,9 +145,12 @@ function removeMapping(id: string): void {
                 v-for="field in targetFields"
                 :key="field.value"
                 :value="field.value"
-                :disabled="usedTargetFields.has(field.value) && field.value !== mapping.targetField"
+                :disabled="
+                  field.value in takenTargets
+                    || (usedTargetFields.has(field.value) && field.value !== mapping.targetField)
+                "
               >
-                {{ field.entity }} · {{ field.name }}
+                {{ targetOptionLabel(field) }}
               </option>
             </select>
           </label>
@@ -189,7 +207,7 @@ function removeMapping(id: string): void {
       <button
         type="button"
         class="inline-flex items-center gap-1.5 rounded-md border border-[#C9CED6] bg-white px-3 py-2 text-xs font-medium text-[#25262E] transition-colors hover:border-[#6F42A5] hover:text-[#6F42A5] disabled:cursor-not-allowed disabled:opacity-45"
-        :disabled="modelValue.length >= targetFields.length"
+        :disabled="modelValue.length >= freeTargetFields.length"
         @click="addMapping"
       >
         <svg viewBox="0 0 24 24" class="h-3.5 w-3.5" fill="none" stroke="currentColor" stroke-width="2">

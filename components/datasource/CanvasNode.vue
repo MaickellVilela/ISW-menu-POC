@@ -20,6 +20,8 @@ import {
   isJoinFieldBlank,
   fieldEntities,
   joinSideEntity,
+  groupOutputFields,
+  outputCardRowCount,
   outputListHeight,
   type CanvasNode,
   type FieldDef,
@@ -44,6 +46,8 @@ const props = withDefaults(
     activeFields?: string[];
     /** Output card only: the fields it lists, each with its Visible state. */
     outputFields?: OutputFieldRow[];
+    /** Output card only: show the "Add" pill that opens the Options in the side panel. */
+    optionsHint?: boolean;
     inflowCount?: number;
     hasPerformanceFilter?: boolean;
     filteredFieldIds?: Record<string, string>;
@@ -65,6 +69,7 @@ const props = withDefaults(
     rightFields: () => [],
     activeFields: () => [],
     outputFields: () => [],
+    optionsHint: true,
     inflowCount: 0,
     hasPerformanceFilter: false,
     filteredFieldIds: () => ({}),
@@ -91,6 +96,7 @@ const emit = defineEmits<{
   (e: 'set-dimension', payload: { id: string; side: JoinSide; enabled: boolean }): void;
   (e: 'set-condition-entity', payload: { id: string; side: JoinSide; entity: string }): void;
   (e: 'set-field-visibility', payload: { keys: string[]; visible: boolean }): void;
+  (e: 'open-options', id: string): void;
   (e: 'filter-shortcut', shortcut: CanvasFilterShortcut): void;
 }>();
 
@@ -340,15 +346,11 @@ const outputListOpen = computed(
   () => isOutput.value && !props.node.collapsed && props.outputFields.length > 0,
 );
 const outputListStyle = computed(() => ({
-  maxHeight: `${outputListHeight(props.node, props.outputFields.length)}px`,
+  maxHeight: `${outputListHeight(props.node, outputCardRowCount(props.outputFields))}px`,
 }));
 
-/** Labels shared by several output fields get their entity appended to tell them apart. */
-const repeatedOutputLabels = computed(() => {
-  const counts = new Map<string, number>();
-  for (const row of props.outputFields) counts.set(row.label, (counts.get(row.label) ?? 0) + 1);
-  return new Set([...counts].filter(([, count]) => count > 1).map(([label]) => label));
-});
+/** Fields listed under the entity they come from, so every field shows its source. */
+const outputGroups = computed(() => groupOutputFields(props.outputFields));
 
 function openPerformanceFilters(): void {
   emit(
@@ -790,6 +792,19 @@ function openOutputFilters(): void {
           <circle cx="12" cy="12" r="9" /><circle cx="12" cy="12" r="4" />
         </svg>
         <span class="flex-1 text-sm font-semibold">Output</span>
+        <!-- Always visible once connected: opens the side panel and points at its Options -->
+        <button
+          v-if="optionsHint && outputFields.length"
+          type="button"
+          class="flex h-5 flex-shrink-0 items-center gap-0.5 rounded bg-white/15 pl-1 pr-1.5 text-[11px] font-medium text-white transition-colors hover:bg-white/25"
+          title="Add a derived field, hierarchy or custom metric"
+          aria-label="Add to the output: open Options"
+          @pointerdown.stop
+          @click.stop="emit('open-options', node.id)"
+        >
+          <svg viewBox="0 0 24 24" class="h-3 w-3" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke-linecap="round" /></svg>
+          Add
+        </button>
         <button
           v-if="filterShortcuts"
           type="button"
@@ -829,14 +844,22 @@ function openOutputFilters(): void {
         </button>
       </div>
 
-      <!-- Output fields, each with its Visible switch -->
+      <!-- Output fields grouped by source entity, each with its Visible switch -->
       <ul
         v-if="outputListOpen"
         class="overflow-x-hidden overflow-y-auto border-t border-[#EEE] px-2 py-1.5"
         :style="outputListStyle"
       >
+        <template v-for="group in outputGroups" :key="group.entity">
         <li
-          v-for="row in outputFields"
+          class="sticky -top-1.5 z-10 flex h-5 min-w-0 items-center gap-1.5 rounded-sm bg-[#F7F9FC] px-1.5 text-[10px] font-semibold text-[#52525B]"
+          :title="`${group.entity}: ${group.visibleCount} of ${group.rows.length} fields visible`"
+        >
+          <span class="min-w-0 flex-1 truncate">{{ group.entity }}</span>
+          <span class="flex-shrink-0 font-medium text-[#9A9A9A]">{{ group.visibleCount }}/{{ group.rows.length }}</span>
+        </li>
+        <li
+          v-for="row in group.rows"
           :key="row.key"
           class="flex h-5 min-w-0 items-center gap-1.5 px-1 text-xs"
           :title="`${row.dataEntityLabel} · ${row.name}`"
@@ -858,10 +881,11 @@ function openOutputFilters(): void {
             class="min-w-0 flex-1 truncate"
             :class="row.visible ? 'text-[#25262E]' : 'text-[#9A9A9A] line-through'"
           >
-            {{ row.label }}<span v-if="repeatedOutputLabels.has(row.label)" class="text-[#9A9A9A]"> · {{ row.dataEntityLabel }}</span>
+            {{ row.label }}
           </span>
           <span class="w-14 flex-shrink-0 text-right text-[10px] text-[#9A9A9A]">{{ row.type }}</span>
         </li>
+        </template>
       </ul>
     </template>
 

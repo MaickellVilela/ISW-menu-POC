@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from 'vue';
+import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import type { FieldOption } from '~/composables/useDataSourceCanvas';
 import { readCanvasFieldOptions } from '~/composables/useDataSourceCache';
 import {
@@ -21,42 +21,46 @@ import TimeBarSettingsPanel from './TimeBarSettingsPanel.vue';
 type SettingsSection = DataSourceSettingsSection;
 
 interface SettingsNavigationItem {
+  /** Section opened when the item is chosen. */
   id: SettingsSection;
+  /** Every section the item covers (it stays active for all of them). */
+  sections: SettingsSection[];
   label: string;
   description: string;
-  icon: 'clock' | 'cache' | 'values' | 'map' | 'filter';
+  icon: 'settings' | 'cache' | 'values';
 }
+
+/**
+ * Global settings is one page, as in the current product: its blocks keep their own
+ * section ids so canvas shortcuts and `?configure=` links land on the right block.
+ */
+const GLOBAL_BLOCKS: { id: SettingsSection; label: string }[] = [
+  { id: 'time-bar', label: 'Time bar' },
+  { id: 'map-locale', label: 'Map & locale' },
+  { id: 'global-filters', label: 'Global filters' },
+];
 
 const NAVIGATION: SettingsNavigationItem[] = [
   {
     id: 'time-bar',
-    label: 'Time bar',
-    description: 'Ranges and live queries',
-    icon: 'clock',
-  },
-  {
-    id: 'cache',
-    label: 'Cache',
-    description: 'Results and field statistics',
-    icon: 'cache',
+    sections: GLOBAL_BLOCKS.map((block) => block.id),
+    label: 'Global settings',
+    description: 'Time bar, map and global filters',
+    icon: 'settings',
   },
   {
     id: 'filter-values',
+    sections: ['filter-values'],
     label: 'Performance filters',
     description: 'Lookups for filter UIs, not this output',
     icon: 'values',
   },
   {
-    id: 'map-locale',
-    label: 'Map & locale',
-    description: 'Tiles and country labels',
-    icon: 'map',
-  },
-  {
-    id: 'global-filters',
-    label: 'Global filters',
-    description: 'Filters applied to the source output',
-    icon: 'filter',
+    id: 'cache',
+    sections: ['cache'],
+    label: 'Cache',
+    description: 'Results and field statistics',
+    icon: 'cache',
   },
 ];
 
@@ -104,8 +108,40 @@ const {
 load();
 availableFields.value = mergeFieldOption(readCanvasFieldOptions(), initialGlobalField.value);
 
+/* ---------------------- Global settings: one page, three blocks ---------------------- */
+
+const globalScroller = ref<HTMLElement | null>(null);
+const isGlobalSection = computed(() => GLOBAL_BLOCKS.some((block) => block.id === props.activeSection));
+
+function blockElementId(section: SettingsSection): string {
+  return `settings-block-${section}`;
+}
+
+function scrollToBlock(section: SettingsSection, smooth = true): void {
+  const behavior = smooth ? 'smooth' : 'auto';
+  // The first block starts under the page title, so going to it means going to the top.
+  if (section === GLOBAL_BLOCKS[0].id) globalScroller.value?.scrollTo({ top: 0, behavior });
+  else document.getElementById(blockElementId(section))?.scrollIntoView({ block: 'start', behavior });
+}
+
+/** Jump link: scrolls even when the block is already the active section, and keeps the URL in step. */
+function goToBlock(section: SettingsSection): void {
+  scrollToBlock(section);
+  emit('update:activeSection', section);
+}
+
+watch(
+  () => props.activeSection,
+  async (section) => {
+    if (!isGlobalSection.value) return;
+    await nextTick();
+    scrollToBlock(section);
+  },
+);
+
 onMounted(async () => {
   await nextTick();
+  if (isGlobalSection.value) scrollToBlock(props.activeSection, false);
   if (props.shortcut) emit('shortcut-consumed');
 });
 
@@ -142,27 +178,29 @@ function updateMapLocale(value: MapLocaleSettings): void {
           type="button"
           class="group relative flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left transition-colors"
           :class="
-            activeSection === item.id
+            item.sections.includes(activeSection)
               ? 'bg-[#F1ECFA] text-[#3B1770]'
               : 'text-[#52525B] hover:bg-[#F7F7F8] hover:text-[#25262E]'
           "
-          :aria-current="activeSection === item.id ? 'page' : undefined"
+          :aria-current="item.sections.includes(activeSection) ? 'page' : undefined"
           @click="emit('update:activeSection', item.id)"
         >
           <span
             class="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-md"
-            :class="activeSection === item.id ? 'bg-white/80' : 'bg-[#F7F7F8] group-hover:bg-white'"
+            :class="item.sections.includes(activeSection) ? 'bg-white/80' : 'bg-[#F7F7F8] group-hover:bg-white'"
           >
             <svg
-              v-if="item.icon === 'clock'"
+              v-if="item.icon === 'settings'"
               viewBox="0 0 24 24"
               class="h-4 w-4"
               fill="none"
               stroke="currentColor"
               stroke-width="1.8"
             >
-              <circle cx="12" cy="12" r="8.5" />
-              <path d="M12 7.5v5l3.5 2" stroke-linecap="round" stroke-linejoin="round" />
+              <path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1" stroke-linecap="round" />
+              <circle cx="15" cy="7" r="2" />
+              <circle cx="9" cy="12" r="2" />
+              <circle cx="17" cy="17" r="2" />
             </svg>
             <svg
               v-else-if="item.icon === 'cache'"
@@ -177,7 +215,7 @@ function updateMapLocale(value: MapLocaleSettings): void {
               <path d="M20.5 15.5a4 4 0 1 0 .1 4M20.5 15.5v3h-3" stroke-linecap="round" stroke-linejoin="round" />
             </svg>
             <svg
-              v-else-if="item.icon === 'values'"
+              v-else
               viewBox="0 0 24 24"
               class="h-4 w-4"
               fill="none"
@@ -187,27 +225,6 @@ function updateMapLocale(value: MapLocaleSettings): void {
               <path d="M4 5h16M4 12h9M4 19h7" stroke-linecap="round" />
               <circle cx="17.5" cy="15" r="2.5" />
               <path d="M17.5 11.5v1M17.5 17.5v1M14 15h1M20 15h1" stroke-linecap="round" />
-            </svg>
-            <svg
-              v-else-if="item.icon === 'map'"
-              viewBox="0 0 24 24"
-              class="h-4 w-4"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.8"
-            >
-              <path d="m3.5 6 5-2.5 7 2.5 5-2.5v14l-5 2.5-7-2.5-5 2.5V6Z" stroke-linejoin="round" />
-              <path d="M8.5 3.5v14M15.5 6v14" />
-            </svg>
-            <svg
-              v-else
-              viewBox="0 0 24 24"
-              class="h-4 w-4"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.8"
-            >
-              <path d="M4 5h16l-6 7v5l-4 2v-7L4 5Z" stroke-linejoin="round" />
             </svg>
           </span>
           <span class="min-w-0">
@@ -234,12 +251,60 @@ function updateMapLocale(value: MapLocaleSettings): void {
     </aside>
 
     <main class="min-w-0 flex-1 overflow-hidden">
-      <TimeBarSettingsPanel
-        v-if="activeSection === 'time-bar'"
-        :model-value="settings.timeBar"
-        class="h-full overflow-y-auto"
-        @update:model-value="updateTimeBar"
-      />
+      <!-- Global settings: time bar, map & locale and global filters on one page -->
+      <div v-if="isGlobalSection" ref="globalScroller" class="h-full overflow-y-auto">
+        <header class="mx-auto max-w-4xl px-6 pt-7 lg:px-10 lg:pt-9">
+          <h1 class="text-xl font-semibold text-[#25262E]">Global settings</h1>
+          <p class="mt-1 max-w-2xl text-sm leading-relaxed text-[#6B6B6B]">
+            Defaults and filters that apply to every visual created from this source.
+          </p>
+        </header>
+
+        <nav
+          class="sticky top-0 z-20 border-b border-[#EAEAEA] bg-[#FAFAFA]"
+          aria-label="Global settings blocks"
+        >
+          <div class="mx-auto flex max-w-4xl flex-wrap items-center gap-1.5 px-6 py-3 lg:px-10">
+            <span class="mr-1 text-xs text-[#7A7A7A]">Jump to</span>
+            <button
+              v-for="block in GLOBAL_BLOCKS"
+              :key="block.id"
+              type="button"
+              class="rounded-full border border-[#D8D8D8] bg-white px-3 py-1 text-xs font-medium text-[#52525B] transition-colors hover:border-[#6F42A5] hover:text-[#3B1770]"
+              @click="goToBlock(block.id)"
+            >
+              {{ block.label }}
+            </button>
+          </div>
+        </nav>
+
+        <section :id="blockElementId('time-bar')" class="scroll-mt-14">
+          <TimeBarSettingsPanel :model-value="settings.timeBar" @update:model-value="updateTimeBar" />
+        </section>
+
+        <section :id="blockElementId('map-locale')" class="scroll-mt-14 border-t border-[#EAEAEA]">
+          <MapLocaleSettingsPanel :model-value="settings.mapLocale" @update:model-value="updateMapLocale" />
+        </section>
+
+        <!-- Full height, so a jump can always bring this last block to the top -->
+        <section :id="blockElementId('global-filters')" class="min-h-full scroll-mt-14 border-t border-[#EAEAEA] pb-10">
+          <GlobalFiltersSettingsPanel
+            :model-value="settings.filters"
+            :filter-nesting="settings.filterNesting"
+            :available-fields="availableFields"
+            :source-name="props.sourceName"
+            :initial-field="initialGlobalField"
+            :initial-filter-id="initialGlobalFilterId"
+            @add="addFilter"
+            @update="updateFilter"
+            @remove="removeFilter"
+            @update-nesting-enabled="setFilterNestingEnabled"
+            @update-nesting-operator="setNestedFilterOperator"
+            @move-to-nested="moveFilterToNested"
+            @move-to-root="moveFilterToRoot"
+          />
+        </section>
+      </div>
 
       <CacheConfigPanel
         v-else-if="activeSection === 'cache'"
@@ -255,31 +320,6 @@ function updateMapLocale(value: MapLocaleSettings): void {
         :initial-source-id="initialPerformanceSourceId"
         :open-mapping="openPerformanceMapping"
         class="h-full overflow-y-auto"
-      />
-
-      <MapLocaleSettingsPanel
-        v-else-if="activeSection === 'map-locale'"
-        :model-value="settings.mapLocale"
-        class="h-full overflow-y-auto"
-        @update:model-value="updateMapLocale"
-      />
-
-      <GlobalFiltersSettingsPanel
-        v-else-if="activeSection === 'global-filters'"
-        :model-value="settings.filters"
-        :filter-nesting="settings.filterNesting"
-        :available-fields="availableFields"
-        :source-name="props.sourceName"
-        :initial-field="initialGlobalField"
-        :initial-filter-id="initialGlobalFilterId"
-        class="h-full overflow-y-auto"
-        @add="addFilter"
-        @update="updateFilter"
-        @remove="removeFilter"
-        @update-nesting-enabled="setFilterNestingEnabled"
-        @update-nesting-operator="setNestedFilterOperator"
-        @move-to-nested="moveFilterToNested"
-        @move-to-root="moveFilterToRoot"
       />
     </main>
   </div>

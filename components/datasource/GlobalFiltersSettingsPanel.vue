@@ -119,18 +119,18 @@ function updateNestingOperator(event: Event): void {
 </script>
 
 <template>
-  <div class="mx-auto max-w-4xl px-6 py-7 lg:px-10 lg:py-9">
+  <div class="mx-auto max-w-4xl px-6 py-6 lg:px-10">
     <header>
-      <h1 class="text-xl font-semibold text-[#25262E]">Global filters</h1>
+      <h2 class="text-base font-semibold text-[#25262E]">Global filters</h2>
       <p class="mt-1 max-w-2xl text-sm leading-relaxed text-[#6B6B6B]">
         Filters applied to the entire source output. Every visual that uses this source starts from this subset.
       </p>
     </header>
 
-    <section class="mt-7">
+    <section class="mt-5">
       <div class="flex flex-wrap items-center justify-between gap-4 border-b border-[#D8DCE2] pb-3">
         <div>
-          <h2 class="text-sm font-semibold text-[#25262E]">Applied to the source output</h2>
+          <h3 class="text-sm font-semibold text-[#25262E]">Applied to the source output</h3>
           <p class="mt-0.5 text-xs text-[#6B6B6B]">Choose fields, values, and how these filters are combined.</p>
         </div>
         <button

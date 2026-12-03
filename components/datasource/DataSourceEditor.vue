@@ -12,12 +12,14 @@
         :show-settings="showSettings"
         :show-demo="showDemo"
         :show-save="showSave"
+        :output-options-hint="showSidePanel"
         :highlight="highlight"
         @update:used-table-identities="usedTableIdentities = $event"
         @update:selected-table="selectedTable = $event"
         @update:selected-output="selectedOutput = $event"
         @update:canvas-nodes="onCanvasNodes"
         @open-filter-shortcut="emit('open-filter-shortcut', $event)"
+        @focus-output-options="optionsFocusToken += 1"
         @configure="emit('configure')"
         @save="emit('save')"
       />
@@ -32,6 +34,7 @@
         v-if="selectedOutput"
         :node="selectedOutput"
         :all-nodes="canvasNodes"
+        :options-focus-token="optionsFocusToken"
         @close="closeInspector"
         @add-derived-field="({ name, expression }) => canvasRef?.addDerivedField(name, expression)"
         @update-derived-field="({ id, name, expression }) => canvasRef?.updateDerivedField(id, name, expression)"
@@ -63,7 +66,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue';
+import { ref, watch } from 'vue';
 import type { CanvasFilterShortcut } from '~/composables/canvasFilterShortcuts';
 import DataSourceCanvas from '~/components/datasource/DataSourceCanvas.vue';
 import EntityInspectorPanel from '~/components/datasource/EntityInspectorPanel.vue';
@@ -114,6 +117,13 @@ const selectedTable = ref<CanvasNode | null>(null);
 const selectedOutput = ref<CanvasNode | null>(null);
 const canvasNodes = ref<CanvasNode[]>([]);
 const catalogFocusId = ref('');
+
+/** Bumped by the Output card's "Add" pill; the inspector points at its Options on each change. */
+const optionsFocusToken = ref(0);
+watch(selectedOutput, (node) => {
+  // A later plain click on the Output opens the inspector without the pointer.
+  if (!node) optionsFocusToken.value = 0;
+});
 const canvasRef = ref<{
   clearTableSelection: () => void;
   saveSource: () => void;

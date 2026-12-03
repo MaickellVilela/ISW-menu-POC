@@ -34,6 +34,7 @@ import JoinVennIcon from './JoinVennIcon.vue';
       <li class="flex gap-2"><span class="font-semibold text-[#3B1770]">2.</span> Drag from a node's right handle onto another to create a join.</li>
       <li class="flex gap-2"><span class="font-semibold text-[#3B1770]">3.</span> Pick the join type and matching fields right on the card.</li>
       <li class="flex gap-2"><span class="font-semibold text-[#3B1770]">4.</span> Connect the final join to <span class="font-medium text-[#25262E]">Output</span>.</li>
+      <li class="flex gap-2"><span class="font-semibold text-[#3B1770]">5.</span> Use <span class="font-medium text-[#25262E]">+ Add</span> on Output for derived fields, hierarchies and custom metrics.</li>
     </ol>
 
     <!-- What the field highlights on a table card mean -->

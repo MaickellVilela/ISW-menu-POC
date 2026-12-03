@@ -88,15 +88,19 @@ export function defaultFilterValueConfiguration(): FilterValueConfiguration {
 }
 
 /** Data-source fields already mapped by sources other than `exceptProviderId`. */
-export function mappedTargetFields(
+/** Fields other sources already map, each with the name of the source that supplies it. */
+export function mappedTargetSources(
   sources: readonly FilterValueSource[],
   exceptProviderId = '',
-): Set<string> {
-  return new Set(
-    sources
-      .filter((source) => source.provider.id !== exceptProviderId)
-      .flatMap((source) => source.mappings.map((mapping) => mapping.targetField)),
-  );
+): Record<string, string> {
+  const taken: Record<string, string> = {};
+  for (const source of sources) {
+    if (source.provider.id === exceptProviderId) continue;
+    for (const mapping of source.mappings) {
+      if (mapping.targetField) taken[mapping.targetField] = source.provider.name;
+    }
+  }
+  return taken;
 }
 
 export function defaultFilterValueFileOptions(): FilterValueFileOptions {

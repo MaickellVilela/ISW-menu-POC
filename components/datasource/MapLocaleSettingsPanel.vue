@@ -24,19 +24,19 @@ function updateSetting(key: TextSetting, event: Event): void {
 </script>
 
 <template>
-  <div class="mx-auto max-w-3xl px-6 py-7 lg:px-10 lg:py-9">
+  <div class="mx-auto max-w-4xl px-6 py-6 lg:px-10">
     <header>
-      <h1 class="text-xl font-semibold text-[#25262E]">Map &amp; locale</h1>
+      <h2 class="text-base font-semibold text-[#25262E]">Map &amp; locale</h2>
       <p class="mt-1 max-w-2xl text-sm leading-relaxed text-[#6B6B6B]">
         Configure map tiles and geographic labels for visuals created from this source.
       </p>
     </header>
 
-    <section class="mt-7 overflow-hidden rounded-xl border border-[#E2E2E2] bg-white">
-      <div class="border-b border-[#EAEAEA] px-5 py-4">
-        <h2 class="text-sm font-semibold text-[#25262E]">Map defaults</h2>
-        <p class="mt-0.5 text-xs text-[#6B6B6B]">These choices apply to new map visuals.</p>
-      </div>
+    <div class="mt-5">
+      <h3 class="text-xs font-semibold uppercase tracking-wide text-[#667085]">Map defaults</h3>
+      <p class="mt-0.5 text-xs text-[#6B6B6B]">These choices apply to new map visuals.</p>
+    </div>
+    <section class="mt-2.5 overflow-hidden rounded-xl border border-[#E2E2E2] bg-white" aria-label="Map defaults">
 
       <div class="divide-y divide-[#F0F0F0] px-5">
         <div class="grid gap-2 py-4 sm:grid-cols-[minmax(0,1fr)_minmax(15rem,18rem)] sm:items-center">
@@ -93,7 +93,7 @@ function updateSetting(key: TextSetting, event: Event): void {
     </section>
 
     <section class="mt-5 rounded-xl border border-[#E2E2E2] bg-white p-5">
-      <h2 class="text-sm font-semibold text-[#25262E]">Alternative calendars</h2>
+      <h3 class="text-sm font-semibold text-[#25262E]">Alternative calendars</h3>
       <p class="mt-1 text-sm text-[#6B6B6B]">No alternative calendars are defined for this source.</p>
     </section>
   </div>

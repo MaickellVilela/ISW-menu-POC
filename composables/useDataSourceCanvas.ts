@@ -381,7 +381,10 @@ export function computeJoinPosition(a: CanvasNode, b: CanvasNode): Point {
 /** Card header is `h-9` (36px) for every node type. */
 export const HEADER_HEIGHT = 36;
 const CARD_BORDER = 2;
+/** Output field rows are `h-5`. */
 const FIELD_ROW_HEIGHT = 20;
+/** Table field rows are taller: `py-0.5` around the `h-5` filter-shortcut slot. */
+const TABLE_FIELD_ROW_HEIGHT = 24;
 const FIELD_LIST_PADDING = 12;
 const FIELD_LIST_MAX_HEIGHT = 176;
 const JOIN_INPUTS_HEIGHT = 48;
@@ -438,12 +441,12 @@ export function nodeSize(node: CanvasNode, activeFieldCount = 0): NodeSize {
 
   if (node.type === 'table') {
     if (node.collapsed) {
-      const body = activeFieldCount > 0 ? activeFieldCount * FIELD_ROW_HEIGHT + FIELD_LIST_PADDING : 0;
+      const body = activeFieldCount > 0 ? activeFieldCount * TABLE_FIELD_ROW_HEIGHT + FIELD_LIST_PADDING : 0;
       return { width, height: HEADER_HEIGHT + body };
     }
     const fieldCount = node.fields?.length ?? 0;
     const listHeight =
-      fieldCount > 0 ? Math.min(fieldCount * FIELD_ROW_HEIGHT + FIELD_LIST_PADDING, FIELD_LIST_MAX_HEIGHT) : 0;
+      fieldCount > 0 ? Math.min(fieldCount * TABLE_FIELD_ROW_HEIGHT + FIELD_LIST_PADDING, FIELD_LIST_MAX_HEIGHT) : 0;
     return { width, height: HEADER_HEIGHT + CARD_BORDER + listHeight };
   }
 
@@ -727,6 +730,45 @@ export function outputFieldRows(nodes: CanvasNode[], output: CanvasNode): Output
 /** Fields listed on the Output card: nothing until a table or join is wired into it. */
 export function outputCardFields(nodes: CanvasNode[], output: CanvasNode): OutputFieldRow[] {
   return output.inputs?.[0] ? outputFieldRows(nodes, output) : [];
+}
+
+/** Output fields that come from one entity, listed together under its name. */
+export interface OutputFieldGroup {
+  entity: string;
+  rows: OutputFieldRow[];
+  visibleCount: number;
+}
+
+const DERIVED_FIELDS_GROUP = 'Derived fields';
+
+/** Groups the Output's fields by source entity, in first-appearance order; Derived Fields go last. */
+export function groupOutputFields(rows: readonly OutputFieldRow[]): OutputFieldGroup[] {
+  const groups = new Map<string, OutputFieldRow[]>();
+  const derived: OutputFieldRow[] = [];
+
+  for (const row of rows) {
+    if (row.origin === 'derived') {
+      derived.push(row);
+      continue;
+    }
+    const group = groups.get(row.dataEntityLabel);
+    if (group) group.push(row);
+    else groups.set(row.dataEntityLabel, [row]);
+  }
+
+  const entries = [...groups];
+  if (derived.length) entries.push([DERIVED_FIELDS_GROUP, derived]);
+
+  return entries.map(([entity, groupRows]) => ({
+    entity,
+    rows: groupRows,
+    visibleCount: groupRows.filter((row) => row.visible).length,
+  }));
+}
+
+/** Rows the Output card lists: one per field plus one header per entity group. */
+export function outputCardRowCount(rows: readonly OutputFieldRow[]): number {
+  return rows.length ? rows.length + groupOutputFields(rows).length : 0;
 }
 
 /** The Output's native fields minus the ones switched off in the Visible column. */
@@ -1298,7 +1340,7 @@ export function useDataSourceCanvas(options: UseDataSourceCanvasOptions = {}) {
   function setOutputListHeight(id: string, height: number): void {
     const node = findNode(id);
     if (node?.type !== 'output') return;
-    node.listHeight = clampOutputListHeight(height, outputCardFields(nodes.value, node).length);
+    node.listHeight = clampOutputListHeight(height, outputCardRowCount(outputCardFields(nodes.value, node)));
   }
 
   /** Collapses or expands every collapsible card at once (the Output keeps its own state). */
@@ -1424,7 +1466,7 @@ export function useDataSourceCanvas(options: UseDataSourceCanvasOptions = {}) {
       (node.fields ?? []).filter((field) => used.has(`${node.label}.${field.name}`)).length;
 
     const listedCount = (node: CanvasNode): number => {
-      if (node.type === 'output') return outputCardFields(nodes.value, node).length;
+      if (node.type === 'output') return outputCardRowCount(outputCardFields(nodes.value, node));
       return node.type === 'table' && node.collapsed ? activeFieldCount(node) : 0;
     };
 

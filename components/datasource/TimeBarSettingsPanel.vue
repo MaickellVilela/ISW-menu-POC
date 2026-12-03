@@ -34,22 +34,20 @@ function updateMaxQueries(event: Event): void {
 </script>
 
 <template>
-  <div class="mx-auto max-w-3xl px-6 py-7 lg:px-10 lg:py-9">
+  <div class="mx-auto max-w-4xl px-6 py-6 lg:px-10">
     <header>
-      <h1 class="text-xl font-semibold text-[#25262E]">Time bar</h1>
+      <h2 class="text-base font-semibold text-[#25262E]">Time bar</h2>
       <p class="mt-1 max-w-2xl text-sm leading-relaxed text-[#6B6B6B]">
         Set the default time range and live-query behavior for visuals created from this source.
       </p>
     </header>
 
-    <section class="mt-7 overflow-hidden rounded-xl border border-[#E2E2E2] bg-white">
-      <div class="border-b border-[#EAEAEA] px-5 py-4">
-        <h2 class="text-sm font-semibold text-[#25262E]">New visuals</h2>
-        <p class="mt-0.5 text-xs text-[#6B6B6B]">
-          These defaults apply when a visual is first created.
-        </p>
-      </div>
-
+    <!-- Group headings sit above their card, so they don't read as one more option row -->
+    <div class="mt-5">
+      <h3 class="text-xs font-semibold uppercase tracking-wide text-[#667085]">New visuals</h3>
+      <p class="mt-0.5 text-xs text-[#6B6B6B]">These defaults apply when a visual is first created.</p>
+    </div>
+    <section class="mt-2.5 overflow-hidden rounded-xl border border-[#E2E2E2] bg-white" aria-label="New visuals">
       <div class="divide-y divide-[#F0F0F0] px-5">
         <div class="flex items-center justify-between gap-6 py-4">
           <div>
@@ -125,14 +123,11 @@ function updateMaxQueries(event: Event): void {
       </div>
     </section>
 
-    <section class="mt-5 overflow-hidden rounded-xl border border-[#E2E2E2] bg-white">
-      <div class="border-b border-[#EAEAEA] px-5 py-4">
-        <h2 class="text-sm font-semibold text-[#25262E]">Existing and new visuals</h2>
-        <p class="mt-0.5 text-xs text-[#6B6B6B]">
-          Query behavior updates across every visual that uses this source.
-        </p>
-      </div>
-
+    <div class="mt-6">
+      <h3 class="text-xs font-semibold uppercase tracking-wide text-[#667085]">Existing and new visuals</h3>
+      <p class="mt-0.5 text-xs text-[#6B6B6B]">Query behavior updates across every visual that uses this source.</p>
+    </div>
+    <section class="mt-2.5 overflow-hidden rounded-xl border border-[#E2E2E2] bg-white" aria-label="Existing and new visuals">
       <div class="divide-y divide-[#F0F0F0] px-5">
         <div class="flex items-center justify-between gap-6 py-4">
           <div>

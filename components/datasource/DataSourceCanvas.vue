@@ -7,6 +7,7 @@ import {
   collectSourceFields,
   usedFieldValues,
   outputCardFields,
+  outputCardRowCount,
   outputListHeight,
   type OutputFieldRow,
   type ResizeAxis,
@@ -61,6 +62,8 @@ const props = withDefaults(
     showSettings?: boolean;
     showDemo?: boolean;
     showSave?: boolean;
+    /** The Output's "Add" pill; off when the host shows no side panel for it to open. */
+    outputOptionsHint?: boolean;
     /** Card to highlight as just updated (read on mount and whenever its token changes). */
     highlight?: CanvasHighlight | null;
   }>(),
@@ -68,6 +71,7 @@ const props = withDefaults(
     storageKey: undefined,
     initialNodes: undefined,
     highlight: null,
+    outputOptionsHint: true,
     showSettings: true,
     showDemo: true,
     showSave: true,
@@ -124,6 +128,8 @@ const emit = defineEmits<{
   'update:selectedOutput': [node: CanvasNodeModel | null];
   'update:canvasNodes': [nodes: CanvasNodeModel[]];
   'open-filter-shortcut': [shortcut: CanvasFilterShortcut];
+  /** The Output's "Add" pill was pressed: the host should point at the Options in its inspector. */
+  'focus-output-options': [];
   save: [];
   configure: [];
 }>();
@@ -347,8 +353,14 @@ function outputFieldsFor(node: CanvasNodeModel): OutputFieldRow[] {
 
 /** Rows a card lists beyond its header, as `nodeSize` expects them. */
 function listedRowCount(node: CanvasNodeModel): number {
-  if (node.type === 'output') return outputFieldsFor(node).length;
+  if (node.type === 'output') return outputCardRowCount(outputFieldsFor(node));
   return node.type === 'table' && node.collapsed ? activeFieldsFor(node).length : 0;
+}
+
+/** The Output's "Add" pill: select the card so its inspector opens, then flag its Options. */
+function onOpenOutputOptions(id: string): void {
+  selectedNodeId.value = id;
+  emit('focus-output-options');
 }
 
 /* ------------------------------- zoom ------------------------------------ */
@@ -956,6 +968,7 @@ defineExpose({
           :right-fields="fieldsFor(node.inputs?.[1])"
           :active-fields="activeFieldsFor(node)"
           :output-fields="outputFieldsFor(node)"
+          :options-hint="outputOptionsHint"
           :inflow-count="node.type === 'output' ? fieldsFor(node.inputs?.[0]).length : 0"
           :has-performance-filter="hasPerformanceFilter(node)"
           :filtered-field-ids="filteredFieldIds(node)"
@@ -980,6 +993,7 @@ defineExpose({
           @set-dimension="setJoinDimension($event.id, $event.side, $event.enabled)"
           @set-condition-entity="setConditionEntity($event.id, $event.side, $event.entity)"
           @set-field-visibility="setFieldVisibility($event.keys, $event.visible)"
+          @open-options="onOpenOutputOptions"
           @filter-shortcut="emit('open-filter-shortcut', $event)"
         />
       </div>
