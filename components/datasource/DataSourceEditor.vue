@@ -35,8 +35,9 @@
         :node="selectedOutput"
         :all-nodes="canvasNodes"
         :options-focus-token="optionsFocusToken"
+        :can-configure="showSettings"
         @close="closeInspector"
-        @add-derived-field="({ name, expression }) => canvasRef?.addDerivedField(name, expression)"
+        @add-derived-field="({ name, expression, dataType }) => canvasRef?.addDerivedField(name, expression, dataType)"
         @update-derived-field="({ id, name, expression }) => canvasRef?.updateDerivedField(id, name, expression)"
         @remove-derived-field="(id) => canvasRef?.removeDerivedField(id)"
         @add-hierarchy-field="({ label, parentField, childField, labelField }) => canvasRef?.addHierarchyField(label, parentField, childField, labelField)"
@@ -48,6 +49,8 @@
         @set-field-visibility="({ keys, visible }) => canvasRef?.setFieldVisibility(keys, visible)"
         @set-bulk-field-capabilities="(patch) => canvasRef?.setBulkFieldCapabilities(patch)"
         @set-translation-file="(file) => canvasRef?.setOutputTranslationFile(file)"
+        @update-field="({ key, label, settings }) => canvasRef?.updateOutputField(key, { label, settings })"
+        @open-performance-filters="emit('configure', 'filter-values')"
       />
       <EntityInspectorPanel
         v-else-if="selectedTable"
@@ -67,7 +70,7 @@
 
 <script setup lang="ts">
 import { ref, watch } from 'vue';
-import type { CanvasFilterShortcut } from '~/composables/canvasFilterShortcuts';
+import type { CanvasFilterShortcut, DataSourceSettingsSection } from '~/composables/canvasFilterShortcuts';
 import DataSourceCanvas from '~/components/datasource/DataSourceCanvas.vue';
 import EntityInspectorPanel from '~/components/datasource/EntityInspectorPanel.vue';
 import OutputInspectorPanel from '~/components/datasource/OutputInspectorPanel.vue';
@@ -76,6 +79,7 @@ import type {
   CanvasHighlight,
   CanvasNode,
   FieldCapabilities,
+  OutputFieldSettings,
   OutputTranslationFile,
   TableRebindPatch,
 } from '~/composables/useDataSourceCanvas';
@@ -107,7 +111,8 @@ withDefaults(
 
 const emit = defineEmits<{
   'open-filter-shortcut': [shortcut: CanvasFilterShortcut];
-  configure: [];
+  /** Opens Configure, on `section` when given. */
+  configure: [section?: DataSourceSettingsSection];
   save: [];
   'update:canvasNodes': [nodes: CanvasNode[]];
 }>();
@@ -128,7 +133,7 @@ const canvasRef = ref<{
   clearTableSelection: () => void;
   saveSource: () => void;
   replaceTable: (id: string, patch: TableRebindPatch) => void;
-  addDerivedField: (name: string, expression: string) => void;
+  addDerivedField: (name: string, expression: string, dataType?: string) => void;
   updateDerivedField: (id: string, name: string, expression: string) => void;
   removeDerivedField: (id: string) => void;
   addHierarchyField: (label: string, parentField: string, childField: string, labelField?: string) => void;
@@ -137,6 +142,7 @@ const canvasRef = ref<{
   updateCustomMetric: (id: string, name: string, expression: string) => void;
   removeCustomMetric: (id: string) => void;
   setFieldLabel: (key: string, label: string) => void;
+  updateOutputField: (key: string, patch: { label?: string; settings?: OutputFieldSettings }) => void;
   setFieldVisibility: (keys: string[], visible: boolean) => void;
   setBulkFieldCapabilities: (patch: Record<string, FieldCapabilities>) => void;
   setOutputTranslationFile: (file: OutputTranslationFile | undefined) => void;

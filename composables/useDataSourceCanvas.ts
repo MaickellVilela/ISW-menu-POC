@@ -77,6 +77,8 @@ export interface CanvasNode {
   translationFile?: OutputTranslationFile;
   /** Output node only: field row keys (see `outputFieldRows`) switched off in the Visible column. */
   hiddenFieldKeys?: string[];
+  /** Output node only: settings saved from the Fields window, keyed by field row key. */
+  fieldSettings?: Record<string, OutputFieldSettings>;
   /** Output node only: height in px the card's field list may grow to. Unset means the default. */
   listHeight?: number;
   /** Join nodes only: sides flagged as a dimension entity (droppable from queries that don't reference it). */
@@ -97,6 +99,8 @@ export interface DerivedFieldDef {
   id: string;
   name: string;
   expression: string;
+  /** Data type of the result; unset means Attribute. Set when a field is converted to another type. */
+  dataType?: string;
 }
 
 /** A parent/child relationship between two existing fields (e.g. Country -> City) for drill-down. */
@@ -134,6 +138,53 @@ export function defaultFieldCapabilities(type: string): FieldCapabilities {
 export interface OutputTranslationFile {
   fileName: string;
 }
+
+/** Turns a field's values into links or images. */
+export interface FieldUrlFormat {
+  type: 'hyperlink' | 'image';
+  /** Image only. */
+  width?: number;
+  /** Image only. */
+  height?: number;
+  /** Interpolated expression, e.g. `https://www.website.com/${value}`. */
+  source?: string;
+}
+
+export interface FieldNumberFormat {
+  decimals: number;
+  thousandsSeparator: boolean;
+}
+
+export interface FieldPartition {
+  /** Row key of the field to partition by. */
+  field: string;
+  /** Hash function; unset for Time fields, which partition by time. */
+  fn?: string;
+}
+
+export interface FieldMetadataEntry {
+  property: string;
+  value: string;
+}
+
+/**
+ * What the Fields window's field editor saves for one field. Every key is
+ * optional: unset means the field keeps the default for its data type.
+ */
+export interface OutputFieldSettings {
+  defaultAggregation?: string;
+  numberFormat?: FieldNumberFormat;
+  granularity?: string;
+  timeZone?: string;
+  timeFormat?: string;
+  urlFormat?: FieldUrlFormat;
+  partition?: FieldPartition;
+  facetOrder?: number;
+  metadata?: FieldMetadataEntry[];
+}
+
+/** Row-key prefix of a hierarchy field in the Fields window (`hierarchy:<id>`). */
+export const HIERARCHY_FIELD_KEY_PREFIX = 'hierarchy:';
 
 export type OutputFieldOrigin = 'native' | 'derived';
 
@@ -686,7 +737,7 @@ export function outputFieldCandidates(nodes: CanvasNode[], output: CanvasNode): 
   const derived = (output.derivedFields ?? []).map((def) => ({
     value: `derived:${def.id}`,
     name: def.name,
-    type: 'Attribute',
+    type: def.dataType ?? 'Attribute',
   }));
   return [...native, ...derived];
 }
@@ -710,16 +761,17 @@ export function outputFieldRows(nodes: CanvasNode[], output: CanvasNode): Output
 
   const derived: OutputFieldRow[] = (output.derivedFields ?? []).map((def) => {
     const key = `derived:${def.id}`;
+    const type = def.dataType ?? 'Attribute';
     return {
       key,
       name: def.name,
       label: labelOverrides[key] ?? def.name,
       dataEntityLabel: '—',
-      type: 'Attribute',
+      type,
       origin: 'derived',
       expression: def.expression,
       removeId: def.id,
-      capabilities: capabilities[key] ?? defaultFieldCapabilities('Attribute'),
+      capabilities: capabilities[key] ?? defaultFieldCapabilities(type),
       visible: !hidden.has(key),
     };
   });
@@ -1355,12 +1407,12 @@ export function useDataSourceCanvas(options: UseDataSourceCanvasOptions = {}) {
     nodes.value = removeNodeAndDependents(nodes.value, id);
   }
 
-  function addDerivedField(name: string, expression: string): void {
+  function addDerivedField(name: string, expression: string, dataType?: string): void {
     const output = nodes.value.find(isOutputNode);
     if (!output) return;
     output.derivedFields = [
       ...(output.derivedFields ?? []),
-      { id: createId('derived'), name, expression },
+      { id: createId('derived'), name, expression, ...(dataType ? { dataType } : {}) },
     ];
   }
 
@@ -1420,6 +1472,25 @@ export function useDataSourceCanvas(options: UseDataSourceCanvasOptions = {}) {
     const output = nodes.value.find(isOutputNode);
     if (!output) return;
     output.fieldLabelOverrides = { ...(output.fieldLabelOverrides ?? {}), [key]: label };
+  }
+
+  /** Saves a field's label and settings from the Fields window as one undo step. */
+  function updateOutputField(key: string, patch: { label?: string; settings?: OutputFieldSettings }): void {
+    const output = nodes.value.find(isOutputNode);
+    if (!output) return;
+    if (patch.label !== undefined) {
+      if (key.startsWith(HIERARCHY_FIELD_KEY_PREFIX)) {
+        const id = key.slice(HIERARCHY_FIELD_KEY_PREFIX.length);
+        output.hierarchyFields = (output.hierarchyFields ?? []).map((def) =>
+          def.id === id ? { ...def, label: patch.label as string } : def,
+        );
+      } else {
+        output.fieldLabelOverrides = { ...(output.fieldLabelOverrides ?? {}), [key]: patch.label };
+      }
+    }
+    if (patch.settings) {
+      output.fieldSettings = { ...(output.fieldSettings ?? {}), [key]: patch.settings };
+    }
   }
 
   /** Shows or hides output fields (the Visible column), by field row key. */
@@ -1526,6 +1597,7 @@ export function useDataSourceCanvas(options: UseDataSourceCanvasOptions = {}) {
     updateCustomMetric: committing(updateCustomMetric),
     removeCustomMetric: committing(removeCustomMetric),
     setFieldLabel: committing(setFieldLabel),
+    updateOutputField: committing(updateOutputField),
     setFieldVisibility: committing(setFieldVisibility),
     setJoinDimension: committing(setJoinDimension),
     setConditionEntity: committing(setConditionEntity),

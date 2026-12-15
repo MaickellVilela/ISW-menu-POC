@@ -7,7 +7,7 @@
     <DataSourceEditor
       v-show="section === 'canvas'"
       @open-filter-shortcut="openFilterShortcut"
-      @configure="onWorkspaceSection('settings')"
+      @configure="openConfigure"
     />
 
     <DataSourceSettingsPanel
@@ -54,6 +54,11 @@ function setConfigureQuery(configure?: DataSourceSettingsSection, field?: string
   const query: Record<string, string> = { configure };
   if (field) query.field = field;
   router.replace({ query });
+}
+
+/** Opens Configure on `target`, or on its first section when the canvas names none. */
+function openConfigure(target?: DataSourceSettingsSection): void {
+  setConfigureQuery(target ?? 'time-bar');
 }
 
 function openFilterShortcut(shortcut: CanvasFilterShortcut): void {

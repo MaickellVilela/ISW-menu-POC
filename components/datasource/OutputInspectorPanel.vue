@@ -7,8 +7,10 @@ import {
   outputFieldRows,
   type CanvasNode,
   type FieldCapabilities,
+  type OutputFieldSettings,
   type OutputTranslationFile,
 } from '~/composables/useDataSourceCanvas';
+import OutputFieldsWindow from './OutputFieldsWindow.vue';
 import OutputExpressionEditorModal, {
   type ExpressionEditorDraft,
   type ExpressionEditorMode,
@@ -23,13 +25,15 @@ const props = withDefaults(
     allNodes: CanvasNode[];
     /** Changing to a new positive value scrolls to the Options and highlights them. */
     optionsFocusToken?: number;
+    /** False where Configure cannot be opened (the workspace). */
+    canConfigure?: boolean;
   }>(),
-  { optionsFocusToken: 0 },
+  { optionsFocusToken: 0, canConfigure: true },
 );
 
 const emit = defineEmits<{
   close: [];
-  'add-derived-field': [payload: { name: string; expression: string }];
+  'add-derived-field': [payload: { name: string; expression: string; dataType?: string }];
   'update-derived-field': [payload: { id: string; name: string; expression: string }];
   'remove-derived-field': [id: string];
   'add-hierarchy-field': [payload: { label: string; parentField: string; childField: string; labelField?: string }];
@@ -41,6 +45,8 @@ const emit = defineEmits<{
   'set-field-visibility': [payload: { keys: string[]; visible: boolean }];
   'set-bulk-field-capabilities': [patch: Record<string, FieldCapabilities>];
   'set-translation-file': [file: OutputTranslationFile];
+  'update-field': [payload: { key: string; label?: string; settings: OutputFieldSettings }];
+  'open-performance-filters': [];
 }>();
 
 const activeTab = ref<'fields' | 'metrics'>('fields');
@@ -51,6 +57,19 @@ const fileInput = ref<HTMLInputElement | null>(null);
 const expressionModal = ref<{ mode: ExpressionEditorMode; editing: ExpressionEditorDraft | null } | null>(null);
 const hierarchyModalOpen = ref(false);
 const bulkCapabilitiesOpen = ref(false);
+
+/** The expanded Fields window; `key` is the field it opens on (the first field when null). */
+const fieldsWindow = ref<{ key: string | null } | null>(null);
+
+function openFieldsWindow(key: string | null = null): void {
+  fieldsWindow.value = { key };
+}
+
+/** Performance filters live in Configure, which replaces the canvas, so the window closes first. */
+function openPerformanceFilters(): void {
+  fieldsWindow.value = null;
+  emit('open-performance-filters');
+}
 
 const fieldRows = computed(() => outputFieldRows(props.allNodes, props.node));
 const customMetricRows = computed(() => outputCustomMetricRows(props.node));
@@ -264,19 +283,33 @@ function onTranslationFileChange(event: Event): void {
         </div>
 
         <div class="space-y-2 px-3 py-3">
-          <label class="relative block">
-            <span class="sr-only">Search</span>
-            <svg viewBox="0 0 24 24" class="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#9A9A9A]" fill="none" stroke="currentColor" stroke-width="2">
-              <circle cx="11" cy="11" r="7" />
-              <path d="m20 20-3-3" />
-            </svg>
-            <input
-              v-model="query"
-              type="search"
-              placeholder="Search"
-              class="h-8 w-full rounded-md border border-[#D8D8D8] bg-white py-1 pl-8 pr-2 text-xs text-[#25262E] outline-none focus:border-[#3B1770]"
-            />
-          </label>
+          <div class="flex items-center gap-2">
+            <label class="relative block min-w-0 flex-1">
+              <span class="sr-only">Search</span>
+              <svg viewBox="0 0 24 24" class="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#9A9A9A]" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="11" cy="11" r="7" />
+                <path d="m20 20-3-3" />
+              </svg>
+              <input
+                v-model="query"
+                type="search"
+                placeholder="Search"
+                class="h-8 w-full rounded-md border border-[#D8D8D8] bg-white py-1 pl-8 pr-2 text-xs text-[#25262E] outline-none focus:border-[#3B1770]"
+              />
+            </label>
+            <button
+              v-if="activeTab === 'fields' && fieldRows.length > 0"
+              type="button"
+              class="inline-flex h-8 flex-shrink-0 items-center gap-1 rounded-md border border-[#D8D8D8] px-2 text-xs font-medium text-[#3B1770] transition-colors hover:border-[#6F42A5] hover:bg-[#F5F1FC]"
+              title="Open the full field table with each field's settings"
+              @click="openFieldsWindow()"
+            >
+              <svg viewBox="0 0 24 24" class="h-3.5 w-3.5" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+              Expand view
+            </button>
+          </div>
 
           <template v-if="activeTab === 'fields'">
             <div v-if="fieldRows.length > 0" class="flex items-center justify-between gap-2 text-[11px]">
@@ -310,7 +343,12 @@ function onTranslationFileChange(event: Event): void {
                     :label="`Show ${row.label} in the output`"
                     @update:model-value="emit('set-field-visibility', { keys: [row.key], visible: $event })"
                   />
-                  <div class="min-w-0 flex-1" :class="{ 'opacity-50': !row.visible }">
+                  <div
+                    class="min-w-0 flex-1"
+                    :class="{ 'opacity-50': !row.visible }"
+                    title="Double-click to open this field in the expanded view"
+                    @dblclick="openFieldsWindow(row.key)"
+                  >
                     <span class="flex items-center gap-1.5">
                       <span class="truncate text-sm font-medium text-[#25262E]">{{ row.label }}</span>
                       <span
@@ -431,6 +469,25 @@ function onTranslationFileChange(event: Event): void {
       </section>
     </div>
 
+    <OutputFieldsWindow
+      :open="fieldsWindow !== null"
+      :node="node"
+      :all-nodes="allNodes"
+      :initial-key="fieldsWindow?.key ?? null"
+      :can-configure="canConfigure"
+      @close="fieldsWindow = null"
+      @set-field-visibility="emit('set-field-visibility', $event)"
+      @update-field="emit('update-field', $event)"
+      @remove-derived-field="emit('remove-derived-field', $event)"
+      @remove-hierarchy-field="emit('remove-hierarchy-field', $event)"
+      @convert-field="emit('add-derived-field', $event)"
+      @edit-expression="openDerivedFieldModal($event)"
+      @request-derived-field="openDerivedFieldModal()"
+      @request-hierarchy-field="hierarchyModalOpen = true"
+      @request-capabilities="bulkCapabilitiesOpen = true"
+      @request-translation="triggerTranslationUpload"
+      @open-performance-filters="openPerformanceFilters"
+    />
     <OutputExpressionEditorModal
       :open="expressionModal !== null"
       :mode="expressionModal?.mode ?? 'derived-field'"
