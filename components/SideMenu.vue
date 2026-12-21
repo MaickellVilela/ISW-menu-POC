@@ -52,7 +52,7 @@ watch(isCollapsed, (newValue) => {
 const menuItems = [
   { name: 'Home', icon: HomeIcon, route: '/' },
   { name: 'Workspaces', icon: WorkspaceIcon, route: '/workspace' },
-  { name: 'All Content', icon: AllContentIcon },
+  { name: 'Library', icon: AllContentIcon, route: '/library' },
   { name: 'Projects', icon: ProjectsIcon },
   { name: 'Views', icon: ViewsIcon },
   { name: 'Data Sources', icon: DataIcon, route: '/data-sources' },
