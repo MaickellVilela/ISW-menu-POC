@@ -10,13 +10,10 @@ import ArrowLeftIcon from '~/assets/images/arrow-left-s-line.svg';
 import SearchIcon from '~/assets/images/search-line.svg';
 import HomeIcon from '~/assets/images/home-5-fill.svg';
 import AllContentIcon from '~/assets/images/archive-stack-fill.svg';
-import ProjectsIcon from '~/assets/images/briefcase-fill.svg';
-import ViewsIcon from '~/assets/images/artboard-fill.svg';
 import WorkspaceIcon from '~/assets/images/workspace-fill.svg';
 import DataIcon from '~/assets/images/database-2-fill.svg';
-import BusinessIcon from '~/assets/images/pie-chart-2-fill.svg';
 import ConnectionsIcon from '~/assets/images/plug-fill.svg';
-import VisualsIcon from '~/assets/images/bar-chart-fill.svg';
+import VisualsIcon from '~/assets/images/artboard-fill.svg';
 import DashboardsIcon from '~/assets/images/layout-grid-fill.svg';
 import ReportsIcon from '~/assets/images/file-list-fill.svg';
 import AdminIcon from '~/assets/images/tree-node.svg';
@@ -65,19 +62,18 @@ interface SideMenuEntry {
   kind?: LibraryItemKind;
 }
 
+// The product's sidebar entries, in its order and with its labels and icons:
+// Home, Connections, Workspaces, Data Sources, Visual Gallery, Library.
+// Its "Library" lists dashboards and reports; here each gets a page, and the Library lists every type.
 const allMenuItems: SideMenuEntry[] = [
   { name: 'Home', icon: HomeIcon, route: '/' },
-  { name: 'Workspaces', icon: WorkspaceIcon, route: '/workspace' },
-  { name: 'Library', icon: AllContentIcon, route: LIBRARY_PATH },
-  { name: 'Projects', icon: ProjectsIcon },
-  { name: 'Views', icon: ViewsIcon },
-  // The type pages: the Library's folders, one type each.
   { name: 'Connections', icon: ConnectionsIcon, route: KIND_PATH.connection, kind: 'connection' },
+  { name: 'Workspaces', icon: WorkspaceIcon, route: '/workspace' },
   { name: 'Data Sources', icon: DataIcon, route: KIND_PATH['data-source'], also: ['/data-sources'], kind: 'data-source' },
-  { name: 'Visuals', icon: VisualsIcon, route: KIND_PATH.visual, kind: 'visual' },
+  { name: 'Visual Gallery', icon: VisualsIcon, route: KIND_PATH.visual, kind: 'visual' },
   { name: 'Dashboards', icon: DashboardsIcon, route: KIND_PATH.dashboard, kind: 'dashboard' },
   { name: 'Reports', icon: ReportsIcon, route: KIND_PATH.report, kind: 'report' },
-  { name: 'Business', icon: BusinessIcon },
+  { name: 'Library', icon: AllContentIcon, route: LIBRARY_PATH },
 ];
 
 /** Someone who has only some of the type pages sees neither the Library nor the other type pages. */
