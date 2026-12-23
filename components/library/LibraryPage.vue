@@ -1988,8 +1988,9 @@ function rowClass(node: LibraryNode): string {
                     </span>
                   </span>
                   <span v-else-if="column.key === 'owner'" class="block truncate">{{ ownerLabel(node) }}</span>
+                  <!-- Printed in the browser only: the server would format it in its own time zone. -->
                   <span v-else-if="column.key === 'modifiedAt'" class="block truncate">
-                    {{ formatDate(node.modifiedAt) }}
+                    <ClientOnly>{{ formatDate(node.modifiedAt) }}</ClientOnly>
                   </span>
                   <!-- The product's Row and Column icon columns: shown to those who manage the data source. -->
                   <template v-else-if="column.key === 'row' || column.key === 'column'">
