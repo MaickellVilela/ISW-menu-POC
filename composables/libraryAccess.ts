@@ -10,16 +10,30 @@ import type { LibraryItemKind, LibraryNode, LibraryNodeKind } from '~/composable
  * stops inheriting. A person gets the highest level any of those gives them.
  *
  * The levels are the ones the product's folders already use on the server
- * (Viewer, Editor, Manager, Owner).
+ * (Viewer, Editor, Manager, Owner). Two of the product's narrower grants are
+ * kept as levels of the kinds that have them: "Data access" on a data source
+ * (today's Data Access without Read) and "Commenter" on a dashboard or report.
  */
 
-export type AccessLevel = 'viewer' | 'editor' | 'manager' | 'owner';
+export type AccessLevel = 'data' | 'viewer' | 'commenter' | 'editor' | 'manager' | 'owner';
 /** Levels that can be granted. Ownership is transferred, never granted. */
 export type GrantLevel = Exclude<AccessLevel, 'owner'>;
 export type PrincipalKind = 'user' | 'group' | 'everyone';
 
-/** Group privileges, as the product has them: they gate creating and administering. */
-export type LibraryPrivilege = 'administer' | 'create-folders' | `create:${LibraryItemKind}`;
+/**
+ * Group privileges, as the product has them: they gate creating, the tools
+ * that are not about one item's access, and administering. The product's
+ * "Manage Permissions" privileges are not here: the Manager level replaces them.
+ */
+export type LibraryPrivilege =
+  | 'administer'
+  | 'create-folders'
+  | 'create-tags'
+  | 'embed'
+  | 'export'
+  | 'import'
+  | 'schedule'
+  | `create:${LibraryItemKind}`;
 
 export interface LibraryUser {
   id: string;
@@ -29,6 +43,17 @@ export interface LibraryUser {
   /** Shown beside the name in the "Viewing as" switch. */
   role: string;
   privileges: LibraryPrivilege[];
+  /**
+   * The type pages the person has, when it is not all of them. Someone with
+   * one page only never sees the Library of every type: that page is their
+   * whole view of it.
+   */
+  pages?: LibraryItemKind[];
+  /**
+   * Stands for the tenant's "permission on condition": when it applies, the
+   * person finds only the people who match it. Here: the people in their groups.
+   */
+  seesOwnGroupsOnly?: boolean;
 }
 
 export interface LibraryGroup {
@@ -57,17 +82,29 @@ export interface AccessEntry {
 
 export const EVERYONE_ID = 'everyone';
 
+/** The levels every kind of content has. */
 export const GRANT_LEVELS: GrantLevel[] = ['viewer', 'editor', 'manager'];
 
+/** The levels that can be granted on one kind: the common three, plus the one that kind keeps from the product. */
+export function grantLevelsFor(kind?: LibraryNodeKind | null): GrantLevel[] {
+  if (kind === 'data-source') return ['data', 'viewer', 'editor', 'manager'];
+  if (kind === 'dashboard' || kind === 'report') return ['viewer', 'commenter', 'editor', 'manager'];
+  return GRANT_LEVELS;
+}
+
 export const LEVEL_LABEL: Record<AccessLevel, string> = {
+  data: 'Data access',
   viewer: 'Viewer',
+  commenter: 'Commenter',
   editor: 'Editor',
   manager: 'Manager',
   owner: 'Owner',
 };
 
 export const LEVEL_HINT: Record<GrantLevel, string> = {
+  data: 'Can see its data in visuals and dashboards only',
   viewer: 'Can open and use it',
+  commenter: 'Can also comment',
   editor: 'Can also change, add and move',
   manager: 'Can also delete and manage access',
 };
@@ -77,7 +114,7 @@ export const LEVEL_HINT: Record<GrantLevel, string> = {
  * product's per-type permissions: Viewer is today's Read (and Data Access on
  * a data source), Editor adds Write, Manager adds Delete and managing access.
  */
-const LEVEL_HINT_BY_KIND: Record<LibraryNodeKind, Record<GrantLevel, string>> = {
+const LEVEL_HINT_BY_KIND: Record<LibraryNodeKind, Partial<Record<GrantLevel, string>>> = {
   folder: {
     viewer: 'See the folder and open what is inside',
     editor: 'Also add, change and move content',
@@ -89,7 +126,8 @@ const LEVEL_HINT_BY_KIND: Record<LibraryNodeKind, Record<GrantLevel, string>> = 
     manager: 'Also delete it and manage access',
   },
   'data-source': {
-    viewer: 'Query its data and build visuals on it',
+    data: 'See its data in visuals and dashboards. Not listed, and nothing can be built on it',
+    viewer: 'Also see it in the Library and build visuals on it',
     editor: 'Also change it and clear its cache',
     manager: 'Also delete it, manage access and data security',
   },
@@ -100,13 +138,20 @@ const LEVEL_HINT_BY_KIND: Record<LibraryNodeKind, Record<GrantLevel, string>> = 
   },
   dashboard: {
     viewer: 'Open it',
+    commenter: 'Also add comments, and edit their own',
+    editor: 'Also change it',
+    manager: 'Also delete it and manage access',
+  },
+  report: {
+    viewer: 'Open it',
+    commenter: 'Also add comments, and edit their own',
     editor: 'Also change it',
     manager: 'Also delete it and manage access',
   },
 };
 
 export function levelHint(level: GrantLevel, kind?: LibraryNodeKind | null): string {
-  return kind ? LEVEL_HINT_BY_KIND[kind][level] : LEVEL_HINT[level];
+  return (kind ? LEVEL_HINT_BY_KIND[kind][level] : undefined) ?? LEVEL_HINT[level];
 }
 
 export const PRINCIPAL_KIND_LABEL: Record<PrincipalKind, string> = {
@@ -119,13 +164,19 @@ export const PRINCIPAL_KIND_LABEL: Record<PrincipalKind, string> = {
 export const PRIVILEGE_LABEL: Record<LibraryPrivilege, string> = {
   administer: 'Administer',
   'create-folders': 'Create Folders',
+  'create-tags': 'Create Tags',
+  embed: 'Generate Embed Code',
+  export: 'Export',
+  import: 'Import',
+  schedule: 'Create Dashboard Reports',
   'create:connection': 'Manage Connections',
   'create:data-source': 'Create New Data Sources',
   'create:visual': 'Create Visuals',
   'create:dashboard': 'Create Dashboards',
+  'create:report': 'Create Reports',
 };
 
-const LEVEL_RANK: Record<AccessLevel, number> = { viewer: 1, editor: 2, manager: 3, owner: 4 };
+const LEVEL_RANK: Record<AccessLevel, number> = { data: 1, viewer: 2, commenter: 3, editor: 4, manager: 5, owner: 6 };
 
 function rank(level: AccessLevel | null | undefined): number {
   return level ? LEVEL_RANK[level] : 0;
@@ -143,16 +194,31 @@ const CREATE_EVERYTHING: LibraryPrivilege[] = [
   'create:data-source',
   'create:visual',
   'create:dashboard',
+  'create:report',
 ];
 
+const TOOLS: LibraryPrivilege[] = ['embed', 'export', 'schedule', 'create-tags'];
+
 export const LIBRARY_USERS: LibraryUser[] = [
-  { id: 'john', name: 'John Doe', email: 'john.doe@example.com', role: 'Analyst', privileges: CREATE_EVERYTHING },
-  { id: 'priya', name: 'Priya Nair', email: 'priya.nair@example.com', role: 'Finance lead', privileges: CREATE_EVERYTHING },
-  { id: 'diego', name: 'Diego Alvarez', email: 'diego.alvarez@example.com', role: 'Marketing, no folder or data privileges', privileges: ['create:visual', 'create:dashboard'] },
-  { id: 'tom', name: 'Tom Becker', email: 'tom.becker@example.com', role: 'Sales', privileges: ['create-folders', 'create:data-source', 'create:visual', 'create:dashboard'] },
-  { id: 'ann', name: 'Ann Lee', email: 'ann.lee@example.com', role: 'Finance, no create privileges', privileges: [] },
-  { id: 'mei', name: 'Mei Tanaka', email: 'mei.tanaka@example.com', role: 'Administrator', privileges: ['administer', ...CREATE_EVERYTHING] },
+  { id: 'john', name: 'John Doe', email: 'john.doe@example.com', role: 'Analyst', privileges: [...CREATE_EVERYTHING, ...TOOLS] },
+  { id: 'priya', name: 'Priya Nair', email: 'priya.nair@example.com', role: 'Finance lead', privileges: [...CREATE_EVERYTHING, ...TOOLS] },
+  { id: 'diego', name: 'Diego Alvarez', email: 'diego.alvarez@example.com', role: 'Marketing, no folder or data privileges', privileges: ['create:visual', 'create:dashboard', 'create:report', 'schedule'] },
+  { id: 'tom', name: 'Tom Becker', email: 'tom.becker@example.com', role: 'Sales, finds only people in their groups', privileges: ['create-folders', 'create:data-source', 'create:visual', 'create:dashboard', 'schedule'], seesOwnGroupsOnly: true },
+  { id: 'ann', name: 'Ann Lee', email: 'ann.lee@example.com', role: 'Finance, Dashboards page only', privileges: [], pages: ['dashboard'] },
+  { id: 'mei', name: 'Mei Tanaka', email: 'mei.tanaka@example.com', role: 'Administrator', privileges: ['administer', 'import', ...CREATE_EVERYTHING, ...TOOLS] },
 ];
+
+/**
+ * People whose accounts were deleted. Their content is kept: what they owned
+ * in Shared stays where it is, and their Private space goes to the "Former
+ * users" area, which administrators see.
+ */
+export const FORMER_USERS: LibraryUser[] = [
+  { id: 'sam', name: 'Sam Ortiz', email: 'sam.ortiz@example.com', role: 'Deleted on Nov 28, 2026', privileges: [] },
+];
+
+/** Stands for everyone with the Administer privilege on a list of who has access. */
+export const ADMINISTRATORS_ID = 'administrators';
 
 export const LIBRARY_GROUPS: LibraryGroup[] = [
   { id: 'g-finance', name: 'Finance team', memberIds: ['priya', 'ann'] },
@@ -164,11 +230,16 @@ export const LIBRARY_GROUPS: LibraryGroup[] = [
 export const currentUserId = ref<string>('john');
 
 export function findUser(id: string | null | undefined): LibraryUser | undefined {
-  return LIBRARY_USERS.find((user) => user.id === id);
+  return LIBRARY_USERS.find((user) => user.id === id) ?? FORMER_USERS.find((user) => user.id === id);
+}
+
+export function isFormerUser(id: string | null | undefined): boolean {
+  return FORMER_USERS.some((user) => user.id === id);
 }
 
 export function userName(id: string | null | undefined): string {
-  return findUser(id)?.name ?? '';
+  const name = findUser(id)?.name ?? '';
+  return isFormerUser(id) ? `${name} (deleted)` : name;
 }
 
 export function hasPrivilege(userId: string, privilege: LibraryPrivilege): boolean {
@@ -177,6 +248,7 @@ export function hasPrivilege(userId: string, privilege: LibraryPrivilege): boole
 
 export function principalOf(id: string): Principal {
   if (id === EVERYONE_ID) return { id, name: 'Everyone', kind: 'everyone' };
+  if (id === ADMINISTRATORS_ID) return { id, name: 'Administrators', kind: 'group' };
   const group = LIBRARY_GROUPS.find((entry) => entry.id === id);
   if (group) return { id, name: group.name, kind: 'group' };
   return { id, name: userName(id) || id, kind: 'user' };
@@ -191,10 +263,37 @@ export function allPrincipals(): Principal[] {
   ];
 }
 
-/** The people a group stands for; empty for a user or Everyone. */
-export function memberNames(principalId: string): string[] {
+/**
+ * Who the person can find and see named on a list of who has access, as the
+ * product's Share dialog decides it today. Groups: their own, or every group
+ * when they manage the access in question (today's "Manage Permissions"
+ * holders). Users: everyone, unless the tenant's condition applies to them.
+ * Administrators see everyone. Entries for anyone else stay on the list and
+ * are counted instead of named.
+ */
+export function canSeePrincipal(principalId: string, viewerId: string, manages = false): boolean {
+  if (principalId === EVERYONE_ID || principalId === ADMINISTRATORS_ID || principalId === viewerId) return true;
+  if (hasPrivilege(viewerId, 'administer')) return true;
+  const mine = LIBRARY_GROUPS.filter((group) => group.memberIds.includes(viewerId));
   const group = LIBRARY_GROUPS.find((entry) => entry.id === principalId);
-  return (group?.memberIds ?? []).map((id) => userName(id)).filter(Boolean);
+  if (group) return manages || group.memberIds.includes(viewerId);
+  return !findUser(viewerId)?.seesOwnGroupsOnly || mine.some((entry) => entry.memberIds.includes(principalId));
+}
+
+/** The principals the person can pick from, in the pickers' order. */
+export function pickablePrincipals(viewerId: string | null | undefined, manages = false): Principal[] {
+  const all = allPrincipals();
+  return viewerId ? all.filter((principal) => canSeePrincipal(principal.id, viewerId, manages)) : all;
+}
+
+/** The people a group stands for; empty for a user or Everyone. */
+/** The members of a group; with a viewer, only the ones that person may see. */
+export function memberNames(principalId: string, viewerId?: string | null): string[] {
+  const group = LIBRARY_GROUPS.find((entry) => entry.id === principalId);
+  return (group?.memberIds ?? [])
+    .filter((id) => !viewerId || canSeePrincipal(id, viewerId))
+    .map((id) => userName(id))
+    .filter(Boolean);
 }
 
 /** The line under a principal's name: an e-mail, a group's size, or the tenant. */
@@ -209,6 +308,7 @@ export function principalDetail(principal: Principal): string {
 
 function includesUser(principalId: string, userId: string): boolean {
   if (principalId === EVERYONE_ID || principalId === userId) return true;
+  if (principalId === ADMINISTRATORS_ID) return hasPrivilege(userId, 'administer');
   return LIBRARY_GROUPS.find((group) => group.id === principalId)?.memberIds.includes(userId) ?? false;
 }
 
@@ -268,7 +368,8 @@ export function accessEntries(nodes: LibraryNode[], id: string): AccessEntry[] {
   if (!node) return [];
 
   const privateOwner = privateOwnerOf(chain[0].id);
-  if (privateOwner) return [{ principalId: privateOwner, level: 'owner' }];
+  // A deleted person's Private space is kept, and administrators take care of it.
+  if (privateOwner) return [{ principalId: isFormerUser(privateOwner) ? ADMINISTRATORS_ID : privateOwner, level: 'owner' }];
   if (node.parentId === null) return [{ principalId: EVERYONE_ID, level: 'viewer' }];
 
   const entries: AccessEntry[] = [];
@@ -293,13 +394,34 @@ export function isPrivateNode(nodes: LibraryNode[], id: string): boolean {
   return root != null && privateOwnerOf(root.id) != null;
 }
 
-/** The level the node's access list gives the person, leaving out what a privilege adds. */
-export function listedLevelOf(nodes: LibraryNode[], id: string, userId: string): AccessLevel | null {
+/** True for what sits in the Private space of someone whose account was deleted. */
+export function isFormerNode(nodes: LibraryNode[], id: string): boolean {
+  const [root] = ancestry(nodes, id);
+  return root != null && isFormerUser(privateOwnerOf(root.id));
+}
+
+/** The strongest entry the node's access list has for the person, "Data access" included. */
+function strongestEntry(nodes: LibraryNode[], id: string, userId: string): AccessLevel | null {
   let best: AccessLevel | null = null;
   for (const entry of accessEntries(nodes, id)) {
     if (includesUser(entry.principalId, userId) && rank(entry.level) > rank(best)) best = entry.level;
   }
   return best;
+}
+
+/**
+ * The level the node's access list gives the person, leaving out what a
+ * privilege adds. "Data access" alone is not a level on the item: it does not
+ * list it or open it, so it counts as none here.
+ */
+export function listedLevelOf(nodes: LibraryNode[], id: string, userId: string): AccessLevel | null {
+  const best = strongestEntry(nodes, id, userId);
+  return best === 'data' ? null : best;
+}
+
+/** True when the person is on the node's access list at any level, "Data access" included. */
+export function hasOwnAccess(nodes: LibraryNode[], id: string, userId: string): boolean {
+  return strongestEntry(nodes, id, userId) != null || levelOf(nodes, id, userId) != null;
 }
 
 /** The person's level on the node, or null when they cannot reach it. */
@@ -354,27 +476,41 @@ export interface AccessSummary {
   detail: string;
   restricted: boolean;
   isPrivate: boolean;
+  /** Private content of someone whose account was deleted. */
+  isFormer?: boolean;
 }
 
 export function accessSummary(nodes: LibraryNode[], id: string, userId: string): AccessSummary {
+  if (isFormerNode(nodes, id)) {
+    return {
+      label: 'Administrators',
+      detail: 'Kept from a deleted user: only administrators see it',
+      restricted: false,
+      isPrivate: true,
+      isFormer: true,
+    };
+  }
   if (isPrivateNode(nodes, id)) {
     return { label: 'Only you', detail: 'Private: only visible to you', restricted: false, isPrivate: true };
   }
   const node = nodes.find((entry) => entry.id === id);
-  const entries = sortedAccess(accessEntries(nodes, id));
+  const manages = atLeast(levelOf(nodes, id, userId), 'manager');
+  const all = sortedAccess(accessEntries(nodes, id));
+  const entries = all.filter((entry) => entry.level === 'owner' || canSeePrincipal(entry.principalId, userId, manages));
+  const hidden = all.length - entries.length;
   const others = entries.filter((entry) => entry.level !== 'owner');
   const owner = entries.find((entry) => entry.level === 'owner');
   const name = (entry: AccessEntry): string =>
     entry.principalId === userId ? 'You' : principalOf(entry.principalId).name;
 
   let label: string;
-  if (others.length === 0) label = owner ? `Only ${owner.principalId === userId ? 'you' : name(owner)}` : 'Nobody';
-  else label = others.length === 1 ? name(others[0]) : `${name(others[0])} +${others.length - 1}`;
+  const more = others.length - 1 + hidden;
+  if (others.length === 0 && hidden === 0) label = owner ? `Only ${owner.principalId === userId ? 'you' : name(owner)}` : 'Nobody';
+  else if (others.length === 0) label = `${hidden} you can't see`;
+  else label = more > 0 ? `${name(others[0])} +${more}` : name(others[0]);
 
-  return {
-    label,
-    detail: entries.map((entry) => `${name(entry)}: ${LEVEL_LABEL[entry.level]}`).join('\n'),
-    restricted: node?.restricted === true,
-    isPrivate: false,
-  };
+  const lines = entries.map((entry) => `${name(entry)}: ${LEVEL_LABEL[entry.level]}`);
+  if (hidden > 0) lines.push(`${hidden} more you can't see`);
+
+  return { label, detail: lines.join('\n'), restricted: node?.restricted === true, isPrivate: false };
 }

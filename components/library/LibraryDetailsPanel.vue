@@ -8,11 +8,18 @@ import {
   levelOf,
   userName,
 } from '~/composables/libraryAccess';
+import type { LibraryCommand } from '~/composables/libraryMenu';
 import {
   KIND_LABEL,
+  canSchedule,
+  checkSchedule,
+  checkSecurity,
+  checkTags,
   childrenOf,
+  dataGaps,
   dependentsOf,
   findNode,
+  hasTags,
   pathTo,
   subtypeOf,
   type LibraryNode,
@@ -20,8 +27,8 @@ import {
 
 /**
  * Everything the list has no room for: description, tags, what the item is
- * built on and used by, and the details the product shows as icon columns
- * (cache, row and column security, schedule).
+ * built on and used by, and what the product shows as icon columns (cache,
+ * row and column security, schedules), each with the way into its dialog.
  */
 const props = defineProps<{
   /** The whole tree: links to content the person cannot see are counted, not named. */
@@ -35,6 +42,8 @@ const emit = defineEmits<{
   /** Show this item in its folder. */
   reveal: [id: string];
   access: [id: string];
+  /** Open one of the item's own dialogs: tags, data security, schedules. */
+  command: [command: LibraryCommand, id: string];
 }>();
 
 const node = computed(() => findNode(props.nodes, props.nodeId));
@@ -91,26 +100,65 @@ const contentCount = computed(() =>
   childrenOf(props.nodes, props.nodeId).filter((entry) => levelOf(props.nodes, entry.id, props.userId) != null).length,
 );
 
+interface Fact {
+  label: string;
+  value: string;
+  /** Opens the dialog behind the fact. */
+  command?: LibraryCommand;
+}
+
+function count(amount: number, one: string, many: string, none: string): string {
+  if (amount === 0) return none;
+  return `${amount} ${amount === 1 ? one : many}`;
+}
+
 /** The product's icon columns, spelled out. */
-const facts = computed<{ label: string; value: string }[]>(() => {
+const facts = computed<Fact[]>(() => {
   const item = node.value;
   if (!item) return [];
   if (item.kind === 'data-source') {
-    const rules = item.rowSecurityRules ?? 0;
+    const list: Fact[] = [{ label: 'Cache', value: item.cache ? 'On' : 'Off' }];
+    // Data security is for those who manage the data source, as in the product.
+    if (checkSecurity(props.nodes, item.id, props.userId).ok) {
+      list.push(
+        { label: 'Row security', value: count(item.rowFilters?.length ?? 0, 'filter', 'filters', 'None'), command: 'row-security' },
+        { label: 'Column security', value: count(item.fieldRules?.length ?? 0, 'rule', 'rules', 'None'), command: 'field-security' },
+      );
+    }
+    const off = item.hiddenVisualTypes?.length ?? 0;
+    if (off > 0) list.push({ label: 'Visual types', value: `${off} switched off` });
+    if (item.materializedViews) list.push({ label: 'Materialized views', value: 'On' });
+    return list;
+  }
+  if (canSchedule(item.kind)) {
+    const all = item.schedules ?? [];
+    const active = all.filter((entry) => entry.active).length;
     return [
-      { label: 'Cache', value: item.cache ? 'On' : 'Off' },
-      { label: 'Row security', value: rules > 0 ? `${rules} ${rules === 1 ? 'rule' : 'rules'}` : 'None' },
-      { label: 'Column security', value: item.columnSecurity ? 'On' : 'Off' },
+      {
+        label: 'Schedules',
+        value: all.length === 0 ? 'Not scheduled' : `${count(all.length, 'schedule', 'schedules', '')}, ${active} active`,
+        command: checkSchedule(props.nodes, item.id, props.userId).ok ? 'schedule' : undefined,
+      },
     ];
   }
-  if (item.kind === 'dashboard') return [{ label: 'Schedule', value: item.schedule ?? 'Not scheduled' }];
   if (item.kind === 'folder') {
     return [{ label: 'Contents', value: `${contentCount.value} ${contentCount.value === 1 ? 'item' : 'items'}` }];
   }
   return [];
 });
 
+const canEditTags = computed(
+  () => node.value != null && hasTags(node.value.kind) && checkTags(props.nodes, props.nodeId, props.userId).ok,
+);
+
+/** Data this content shows less of than its audience expects. */
+const gapCount = computed(() => {
+  if (!node.value || node.value.kind === 'folder' || access.value.isPrivate) return 0;
+  return dataGaps(props.nodes, props.nodeId).length;
+});
+
 const accessAction = computed(() => {
+  if (access.value.isFormer) return 'Move to Shared…';
   if (access.value.isPrivate) return 'Share…';
   return atLeast(level.value, 'manager') ? 'Manage access…' : 'View access…';
 });
@@ -149,14 +197,22 @@ const accessAction = computed(() => {
         {{ node.description || 'No description' }}
       </p>
 
-      <div v-if="node.tags?.length" class="mt-3 flex flex-wrap gap-1.5">
+      <div v-if="node.tags?.length || canEditTags" class="mt-3 flex flex-wrap items-center gap-1.5">
         <span
-          v-for="tag in node.tags"
+          v-for="tag in node.tags ?? []"
           :key="tag"
           class="rounded-full bg-canvas px-2 py-0.5 text-xs text-muted"
         >
           {{ tag }}
         </span>
+        <button
+          v-if="canEditTags"
+          type="button"
+          class="rounded px-1 text-xs font-medium text-brand hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+          @click="emit('command', 'tags', node.id)"
+        >
+          {{ node.tags?.length ? 'Edit tags' : 'Add tags' }}
+        </button>
       </div>
 
       <section class="mt-5 border-t border-line pt-4">
@@ -166,7 +222,8 @@ const accessAction = computed(() => {
           <span class="min-w-0 truncate">{{ access.label }}</span>
         </p>
         <p class="mt-1 text-xs leading-5 text-muted">
-          <template v-if="access.isPrivate">Private content is only visible to you.</template>
+          <template v-if="access.isFormer">{{ access.detail }}.</template>
+          <template v-else-if="access.isPrivate">Private content is only visible to you.</template>
           <template v-else>
             Your access: {{ level ? LEVEL_LABEL[level] : 'None' }}.
             {{ access.restricted ? 'Restricted: it does not take the access of its folder.' : 'It takes the access of its folder.' }}
@@ -179,6 +236,10 @@ const accessAction = computed(() => {
         >
           {{ accessAction }}
         </button>
+        <p v-if="gapCount > 0" class="mt-2 flex gap-1.5 text-xs leading-5 text-muted">
+          <LibraryIcon kind="info" class="mt-0.5 h-3.5 w-3.5 text-danger" />
+          Some people who can open this won't see all of its data. Open the access to see who.
+        </p>
       </section>
 
       <section class="mt-5 border-t border-line pt-4">
@@ -192,7 +253,17 @@ const accessAction = computed(() => {
           <dd class="text-ink">{{ modified }}</dd>
           <template v-for="fact in facts" :key="fact.label">
             <dt class="text-muted">{{ fact.label }}</dt>
-            <dd class="text-ink">{{ fact.value }}</dd>
+            <dd class="text-ink">
+              <button
+                v-if="fact.command"
+                type="button"
+                class="rounded text-left font-medium text-brand hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+                @click="emit('command', fact.command, node.id)"
+              >
+                {{ fact.value }}
+              </button>
+              <template v-else>{{ fact.value }}</template>
+            </dd>
           </template>
         </dl>
       </section>

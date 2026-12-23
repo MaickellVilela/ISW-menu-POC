@@ -19,7 +19,8 @@ const isActive = computed(() => {
   const itemRoute = props.item.route as string | undefined;
   if (itemRoute) {
     if (itemRoute === '/') return route.path === '/';
-    return route.path === itemRoute || route.path.startsWith(`${itemRoute}/`);
+    const paths = [itemRoute, ...((props.item.also as string[] | undefined) ?? [])];
+    return paths.some((path) => route.path === path || route.path.startsWith(`${path}/`));
   }
   return Boolean(props.item.active);
 });

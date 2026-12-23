@@ -4,8 +4,8 @@ import LibraryLevelMenu, { type LevelMenuOption } from '~/components/library/Lib
 import LibraryPeoplePicker from '~/components/library/LibraryPeoplePicker.vue';
 import LibraryPrincipalAvatar from '~/components/library/LibraryPrincipalAvatar.vue';
 import {
-  GRANT_LEVELS,
   LEVEL_LABEL,
+  grantLevelsFor,
   levelHint,
   memberNames,
   principalDetail,
@@ -45,7 +45,7 @@ const rows = computed(() =>
 );
 
 const levelOptions = computed<LevelMenuOption[]>(() =>
-  GRANT_LEVELS.map((level) => ({ value: level, label: LEVEL_LABEL[level], hint: levelHint(level, props.kind) })),
+  grantLevelsFor(props.kind).map((level) => ({ value: level, label: LEVEL_LABEL[level], hint: levelHint(level, props.kind) })),
 );
 
 /** Whoever is on the list already stays in the search results, greyed out. */
@@ -75,7 +75,7 @@ function remove(principalId: string): void {
 <template>
   <div>
     <div class="flex items-center gap-2">
-      <LibraryPeoplePicker :unavailable="taken" label="Add people or groups" @pick="add" />
+      <LibraryPeoplePicker :unavailable="taken" label="Add people or groups" :viewer-id="userId" manages @pick="add" />
       <LibraryLevelMenu
         outlined
         :text="LEVEL_LABEL[addLevel]"
@@ -97,7 +97,7 @@ function remove(principalId: string): void {
           <span
             v-if="principalDetail(row.principal)"
             class="block truncate text-xs text-muted"
-            :title="memberNames(row.principal.id).join(', ') || undefined"
+            :title="memberNames(row.principal.id, userId).join(', ') || undefined"
           >
             {{ principalDetail(row.principal) }}
           </span>

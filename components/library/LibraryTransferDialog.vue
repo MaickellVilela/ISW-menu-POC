@@ -3,9 +3,12 @@ import { computed, ref } from 'vue';
 import LibraryDialog from '~/components/library/LibraryDialog.vue';
 import LibraryFolderTree from '~/components/library/LibraryFolderTree.vue';
 import LibraryGrantsEditor from '~/components/library/LibraryGrantsEditor.vue';
+import LibraryIcon from '~/components/library/LibraryIcon.vue';
 import {
   LEVEL_LABEL,
   accessEntries,
+  atLeast,
+  levelOf,
   principalOf,
   privateRootId,
   sortedAccess,
@@ -16,7 +19,10 @@ import {
   KIND_LABEL,
   SHARED_ROOT_ID,
   checkTransfer,
+  companionAction,
   findNode,
+  isDataKind,
+  isFormerSpace,
   isRoot,
   pathTo,
   privateDependencies,
@@ -45,7 +51,17 @@ const props = withDefaults(
 );
 
 const emit = defineEmits<{
-  confirm: [payload: { targetId: string; action: TransferAction; grants: Grant[] | null }];
+  confirm: [
+    payload: {
+      targetId: string;
+      action: TransferAction;
+      grants: Grant[] | null;
+      /** Where the data sources and connections that come along go, when not the destination. */
+      dataFolderId: string | null;
+      /** Data sources that come along and that the folder's people may build on. */
+      openSourceIds: string[];
+    },
+  ];
   cancel: [];
 }>();
 
@@ -57,8 +73,13 @@ const sources = computed(() =>
     .filter((node): node is LibraryNode => node != null),
 );
 
+/** Content kept from a deleted user: it can only be moved out, and whoever moves it becomes its owner. */
+const fromFormer = computed(() => sources.value.some((node) => isFormerSpace(props.nodes, node.id)));
+
 const shareAction = ref<TransferAction>('move');
-const action = computed<TransferAction>(() => (props.mode === 'share' ? shareAction.value : props.mode));
+const action = computed<TransferAction>(() =>
+  props.mode === 'share' ? (fromFormer.value ? 'move' : shareAction.value) : props.mode,
+);
 
 const rootIds = computed(() =>
   props.mode === 'share' ? [SHARED_ROOT_ID] : [privateRootId(props.userId), SHARED_ROOT_ID],
@@ -130,8 +151,53 @@ const comingAlong = computed(() =>
   arrivesInShared.value && fromPrivate.value ? privateDependencies(props.nodes, props.sourceIds) : [],
 );
 
+const dataAlong = computed(() => comingAlong.value.filter((node) => isDataKind(node.kind)));
+
+/** Data sources the folder's people may also build on. Left out, a data source lands with its owner only. */
+const openSourceIds = ref<string[]>([]);
+/** Another Shared folder for the data that comes along; empty for the destination itself. */
+const dataFolderId = ref('');
+
+function toggleOpen(id: string): void {
+  openSourceIds.value = openSourceIds.value.includes(id)
+    ? openSourceIds.value.filter((entry) => entry !== id)
+    : [...openSourceIds.value, id];
+}
+
+/** Shared folders the person can add to, as a home for the data that comes along. */
+const dataFolderOptions = computed(() =>
+  visible.value
+    .filter(
+      (node) =>
+        node.kind === 'folder' &&
+        !isRoot(node) &&
+        node.id !== targetId.value &&
+        scopeOf(props.nodes, node.id) === 'shared' &&
+        atLeast(levelOf(props.nodes, node.id, props.userId), 'editor'),
+    )
+    .map((node) => ({
+      id: node.id,
+      label: pathTo(props.nodes, node.id)
+        .slice(1)
+        .map((entry) => entry.name)
+        .join(' / '),
+    }))
+    .sort((a, b) => a.label.localeCompare(b.label)),
+);
+
+/** Data is moved even when the rest is copied: see `companionAction`. */
+function companionVerb(node: LibraryNode): string {
+  return companionAction(node, action.value) === 'move' ? 'Moved' : 'Copied';
+}
+
 function companionNote(node: LibraryNode): string {
-  return node.kind === 'visual' ? 'Same access as what you share' : 'Restricted to you, used through what you share';
+  if (node.kind === 'connection') return 'Only you. Its credentials are not shared.';
+  if (node.kind === 'data-source') {
+    return openSourceIds.value.includes(node.id)
+      ? 'The folder\'s people can view it and build on it.'
+      : 'Only you. Others see its data through what you share.';
+  }
+  return 'Same people as what you share.';
 }
 
 /** Says what the choice means for who can see the content. */
@@ -142,6 +208,10 @@ const consequence = computed(() => {
 
   if (targetScope.value === 'shared' && toTopLevel.value) {
     return 'A top-level shared folder starts with only you. Add people from "Manage access" afterwards.';
+  }
+  if (targetScope.value === 'shared' && fromFormer.value) {
+    const who = audience.value === 'people' ? 'Only the people you choose' : `Everyone with access to ${name}`;
+    return `${who} will see ${it}. You become the owner.`;
   }
   if (targetScope.value === 'shared' && fromPrivate.value) {
     const who = audience.value === 'people' ? 'Only the people you choose' : `Everyone with access to ${name}`;
@@ -188,13 +258,23 @@ const hint = computed(() => {
 function onConfirm(): void {
   if (!canConfirm.value || !targetId.value) return;
   const chosen = arrivesInShared.value && !toTopLevel.value && audience.value === 'people';
-  emit('confirm', { targetId: targetId.value, action: action.value, grants: chosen ? chosenGrants.value : null });
+  const data = dataAlong.value.length > 0 && dataFolderId.value !== targetId.value ? dataFolderId.value : '';
+  emit('confirm', {
+    targetId: targetId.value,
+    action: action.value,
+    grants: chosen ? chosenGrants.value : null,
+    dataFolderId: data || null,
+    openSourceIds: openSourceIds.value.filter((id) => dataAlong.value.some((node) => node.id === id)),
+  });
 }
 </script>
 
 <template>
   <LibraryDialog :title="title" width-class="max-w-[520px]" @close="emit('cancel')">
-    <p v-if="mode === 'share'" class="mt-2 text-sm leading-6 text-muted">
+    <p v-if="mode === 'share' && fromFormer" class="mt-2 text-sm leading-6 text-muted">
+      This was Private content of a deleted user. Place it in a Shared folder to put it back in use.
+    </p>
+    <p v-else-if="mode === 'share'" class="mt-2 text-sm leading-6 text-muted">
       Private content is only visible to you. To share it, place it in a Shared folder.
     </p>
     <p v-else-if="currentLocation" class="mt-1 text-xs text-muted">
@@ -203,7 +283,7 @@ function onConfirm(): void {
 
     <template #body>
       <div class="min-h-0 flex-1 overflow-y-auto">
-        <fieldset v-if="mode === 'share'" class="border-t border-line px-6 py-3">
+        <fieldset v-if="mode === 'share' && !fromFormer" class="border-t border-line px-6 py-3">
           <legend class="sr-only">How to share</legend>
           <label class="flex cursor-pointer items-start gap-2.5 py-1.5">
             <input
@@ -285,20 +365,60 @@ function onConfirm(): void {
         </div>
 
         <div v-if="comingAlong.length > 0" class="border-t border-line px-6 py-3">
-          <p class="text-[11px] font-medium text-subtle">
-            Also {{ action === 'move' ? 'moved' : 'copied' }} to Shared
-          </p>
+          <p class="text-[11px] font-medium text-subtle">Comes along to Shared</p>
           <p class="mt-1 text-xs leading-5 text-muted">
             Shared content can't be built on Private content, so what {{ many ? 'these are' : 'it is' }} built on comes
             along.
+            <template v-if="action === 'copy' && dataAlong.length > 0">
+              Data sources and connections are moved, not copied: your private original keeps working on them.
+            </template>
           </p>
-          <ul class="mt-1.5">
-            <li v-for="node in comingAlong" :key="node.id" class="flex min-h-[2rem] items-center gap-2 text-sm">
-              <span class="min-w-0 flex-1 truncate text-ink">{{ node.name }}</span>
-              <span class="w-24 flex-shrink-0 text-xs text-muted">{{ KIND_LABEL[node.kind] }}</span>
-              <span class="w-48 flex-shrink-0 text-xs leading-4 text-muted">{{ companionNote(node) }}</span>
+          <ul class="mt-2 divide-y divide-line rounded-md border border-line">
+            <li v-for="node in comingAlong" :key="node.id" class="flex items-start gap-2.5 px-3 py-2">
+              <LibraryIcon :kind="node.kind" class="mt-0.5 h-4 w-4 text-muted" />
+              <span class="min-w-0 flex-1">
+                <span class="flex items-center gap-2">
+                  <span class="truncate text-sm text-ink">{{ node.name }}</span>
+                  <span class="flex-shrink-0 text-xs text-muted">{{ KIND_LABEL[node.kind] }}</span>
+                </span>
+                <span class="flex items-center gap-1 text-xs leading-5 text-muted">
+                  <LibraryIcon
+                    v-if="isDataKind(node.kind) && !openSourceIds.includes(node.id)"
+                    kind="private"
+                    class="h-3 w-3"
+                  />
+                  {{ companionNote(node) }}
+                </span>
+                <label
+                  v-if="node.kind === 'data-source' && !toTopLevel"
+                  class="mt-1 flex cursor-pointer items-center gap-2 text-xs text-ink"
+                >
+                  <input
+                    type="checkbox"
+                    class="h-3.5 w-3.5 accent-brand"
+                    :checked="openSourceIds.includes(node.id)"
+                    @change="toggleOpen(node.id)"
+                  />
+                  Let the folder's people build on it
+                </label>
+              </span>
+              <span class="flex-shrink-0 rounded bg-canvas px-1.5 py-0.5 text-[11px] font-medium text-muted">
+                {{ companionVerb(node) }}
+              </span>
             </li>
           </ul>
+          <label v-if="dataAlong.length > 0 && !toTopLevel && dataFolderOptions.length > 0" class="mt-2.5 block">
+            <span class="mb-1 block text-xs text-muted">
+              Folder for the {{ dataAlong.length === 1 ? KIND_LABEL[dataAlong[0].kind].toLowerCase() : 'data sources and connections' }}
+            </span>
+            <select
+              v-model="dataFolderId"
+              class="select-arrow h-9 w-full rounded-md border border-line bg-white pl-2.5 pr-8 text-sm text-ink focus:border-brand focus:outline-none focus-visible:ring-1 focus-visible:ring-brand"
+            >
+              <option value="">Same folder{{ target ? `: ${target.name}` : '' }}</option>
+              <option v-for="option in dataFolderOptions" :key="option.id" :value="option.id">{{ option.label }}</option>
+            </select>
+          </label>
         </div>
       </div>
     </template>

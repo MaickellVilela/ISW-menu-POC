@@ -1,3 +1,19 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+@layer components {
+  /*
+   * A select with an arrow of its own. The browser's arrow sits against the
+   * edge of the box and ignores the padding, so it never lines up with the
+   * text of the field. This one is inset like the text is: set the distance
+   * with --select-arrow-inset and clear it with a right padding, such as pr-8.
+   */
+  .select-arrow {
+    appearance: none;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%236B6B6B' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right var(--select-arrow-inset, 0.625rem) center;
+    background-size: 0.75rem 0.75rem;
+  }
+}

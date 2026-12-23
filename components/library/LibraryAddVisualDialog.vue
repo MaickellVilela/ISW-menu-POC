@@ -6,6 +6,7 @@ import LibraryIcon from '~/components/library/LibraryIcon.vue';
 import LibraryLevelMenu, { type LevelMenuOption } from '~/components/library/LibraryLevelMenu.vue';
 import { CONNECTOR_ICONS, type ConnectorKey } from '~/composables/connectorIcons';
 import { levelOf, privateRootId, userName, visibleNodes } from '~/composables/libraryAccess';
+import { VISUAL_TYPES } from '~/composables/libraryVisualTypes';
 import {
   CONNECTOR_LABEL,
   SHARED_ROOT_ID,
@@ -23,14 +24,20 @@ import {
  * search, one row per source with its icon, name and creator, sorted by
  * name) with the Library's folders added beside it as a way to narrow down.
  * As today, one click on a source picks it and moves on.
+ *
+ * A report is a table on one data source, so creating one stops after step 1.
  */
-const props = defineProps<{
-  nodes: LibraryNode[];
-  userId: string;
-  /** Folder the new visual is saved in. */
-  targetFolderId: string;
-  favoriteIds: Set<string>;
-}>();
+const props = withDefaults(
+  defineProps<{
+    nodes: LibraryNode[];
+    userId: string;
+    /** Folder the new visual or report is saved in. */
+    targetFolderId: string;
+    favoriteIds: Set<string>;
+    kind?: 'visual' | 'report';
+  }>(),
+  { kind: 'visual' },
+);
 
 const emit = defineEmits<{
   confirm: [choice: { sourceId: string; visualType: string }];
@@ -40,6 +47,13 @@ const emit = defineEmits<{
 type View = { kind: 'all' } | { kind: 'favorites' } | { kind: 'folder'; id: string };
 
 const step = ref<'source' | 'type'>('source');
+/** When step 2 opened: the second click of a double-click on a source must not pick a type. */
+let typeStepAt = 0;
+
+function pickType(name: string): void {
+  if (!sourceId.value || Date.now() - typeStepAt < 400) return;
+  emit('confirm', { sourceId: sourceId.value, visualType: name });
+}
 const sourceId = ref<string | null>(null);
 const view = ref<View>({ kind: 'all' });
 const query = ref('');
@@ -50,7 +64,11 @@ const searchEl = ref<HTMLInputElement | null>(null);
 
 const visible = computed(() => visibleNodes(props.nodes, props.userId));
 
-/** Every data source the person can use: Viewer is enough, as Data Access is today. */
+/**
+ * Every data source the person can build on. The product asks for Read and
+ * Data Access together, which is the Viewer level here; "Data access" alone
+ * shows data through existing content and is not enough to build.
+ */
 const sources = computed(() =>
   visible.value.filter(
     (node) => node.kind === 'data-source' && levelOf(props.nodes, node.id, props.userId) != null,
@@ -175,8 +193,13 @@ function openFolder(id: string): void {
 
 function pickSource(source: LibraryNode): void {
   if (blockedReason(source)) return;
+  if (props.kind === 'report') {
+    emit('confirm', { sourceId: source.id, visualType: 'Table' });
+    return;
+  }
   sourceId.value = source.id;
   step.value = 'type';
+  typeStepAt = Date.now();
 }
 
 function onListKeydown(event: KeyboardEvent): void {
@@ -203,16 +226,10 @@ function focusFirstRow(): void {
 
 const chosen = computed(() => findNode(props.nodes, sourceId.value));
 
-const VISUAL_TYPES = [
-  { name: 'Bars', path: 'M5 20V11M10 20V5M15 20v-7M20 20V8' },
-  { name: 'Stacked bars', path: 'M6 20v-5M6 12V8M12 20v-9M12 8V4M18 20v-4M18 13v-3' },
-  { name: 'Line', path: 'M4 17l5-6 4 3 7-9' },
-  { name: 'Bars and line', path: 'M6 20v-6M12 20v-9M18 20v-4M4 9l6-4 5 3 5-4' },
-  { name: 'Pie', path: 'M12 4a8 8 0 1 0 8 8h-8V4ZM15 3.6A8 8 0 0 1 20.4 9H15V3.6Z' },
-  { name: 'KPI', path: 'M5 9l2-1.5V17M10.5 9.5a2 2 0 1 1 3.5 1.3L10.5 17h4M17.5 8h3l-2 3.2a2.4 2.4 0 1 1-1.6 4.2' },
-  { name: 'Table', path: 'M4 6h16v12H4zM4 10h16M4 14h16M10 6v12' },
-  { name: 'Funnel', path: 'M4 5h16l-6 7v6l-4 2v-8L4 5Z' },
-];
+/** The types this data source offers: "Available Visual Types" can switch some off. */
+const offeredTypes = computed(() =>
+  VISUAL_TYPES.filter((type) => !(chosen.value?.hiddenVisualTypes ?? []).includes(type.name)),
+);
 
 function back(): void {
   sourceId.value = null;
@@ -232,11 +249,11 @@ const RAIL_ITEM =
 
 <template>
   <LibraryDialog
-    :title="step === 'source' ? 'Step 1 of 2: Select a Source' : 'Step 2 of 2: Select Visual Type'"
+    :title="kind === 'report' ? 'Select a Source' : step === 'source' ? 'Step 1 of 2: Select a Source' : 'Step 2 of 2: Select Visual Type'"
     width-class="max-w-[820px]"
     @close="emit('cancel')"
   >
-    <p class="mt-1 text-xs text-muted">The new visual is saved in {{ targetPath }}.</p>
+    <p class="mt-1 text-xs text-muted">The new {{ kind }} is saved in {{ targetPath }}.</p>
 
     <template #body>
       <div v-if="step === 'source'" class="flex h-[min(460px,60vh)] min-h-0 flex-col border-t border-line">
@@ -397,12 +414,12 @@ const RAIL_ITEM =
         </div>
         <div class="mt-4 grid grid-cols-4 gap-3" role="group" aria-label="Visual types">
           <button
-            v-for="(type, index) in VISUAL_TYPES"
+            v-for="(type, index) in offeredTypes"
             :key="type.name"
             type="button"
             :data-step-focus="index === 0 ? '' : undefined"
             class="flex h-24 flex-col items-center justify-center gap-2 rounded-lg border border-line text-sm text-ink transition-colors hover:border-brand-accent hover:bg-brand-tint focus:outline-none focus-visible:ring-2 focus-visible:ring-brand"
-            @click="sourceId && emit('confirm', { sourceId, visualType: type.name })"
+            @click="pickType(type.name)"
           >
             <svg viewBox="0 0 24 24" class="h-7 w-7 text-brand-accent" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path :d="type.path" />
@@ -415,7 +432,8 @@ const RAIL_ITEM =
 
     <template #footer>
       <p v-if="step === 'source'" class="mr-auto text-xs text-muted">
-        Only data sources you can use are listed. Choosing one moves to the next step.
+        Only data sources you can build on are listed.
+        {{ kind === 'report' ? 'Choosing one creates the report.' : 'Choosing one moves to the next step.' }}
       </p>
       <button v-if="step === 'type'" type="button" :class="[BUTTON_TEXT, 'mr-auto']" @click="back">Back</button>
       <button type="button" :class="BUTTON_TEXT" @click="emit('cancel')">Cancel</button>

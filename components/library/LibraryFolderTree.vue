@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue';
 import LibraryIcon from '~/components/library/LibraryIcon.vue';
+import { isFormerUser, privateOwnerOf } from '~/composables/libraryAccess';
 import {
   SHARED_ROOT_ID,
   childrenOf,
@@ -75,9 +76,10 @@ const tabStopId = computed(() => {
   return ids[0] ?? null;
 });
 
-function iconKind(node: LibraryNode): 'folder' | 'private' | 'shared' {
+function iconKind(node: LibraryNode): 'folder' | 'private' | 'shared' | 'former' {
   if (node.parentId !== null) return 'folder';
-  return node.id === SHARED_ROOT_ID ? 'shared' : 'private';
+  if (node.id === SHARED_ROOT_ID) return 'shared';
+  return isFormerUser(privateOwnerOf(node.id)) ? 'former' : 'private';
 }
 
 function reasonFor(id: string): string | undefined {
@@ -87,6 +89,7 @@ function reasonFor(id: string): string | undefined {
 function rowTitle(row: TreeRow): string | undefined {
   const reason = reasonFor(row.node.id);
   if (reason) return reason;
+  if (iconKind(row.node) === 'former') return 'Kept from a deleted user: only administrators see it';
   if (iconKind(row.node) === 'private') return 'Private: only visible to you';
   if (iconKind(row.node) === 'shared') return 'Shared: visible to people with access';
   return row.node.restricted ? `${row.node.name} (restricted: does not inherit access)` : row.node.name;

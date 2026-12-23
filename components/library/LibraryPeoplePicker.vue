@@ -2,8 +2,8 @@
 import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from 'vue';
 import LibraryPrincipalAvatar from '~/components/library/LibraryPrincipalAvatar.vue';
 import {
-  allPrincipals,
   memberNames,
+  pickablePrincipals,
   principalDetail,
   type Principal,
   type PrincipalKind,
@@ -24,8 +24,14 @@ const props = withDefaults(
     /** Names the field for assistive technology. */
     label: string;
     autofocus?: boolean;
+    /** Who is searching. They find the people and groups the product lets them see. */
+    viewerId?: string | null;
+    /** True when they manage the access being changed: every group can then be found. */
+    manages?: boolean;
   }>(),
   {
+    viewerId: null,
+    manages: false,
     unavailable: () => ({}),
     kinds: () => ['everyone', 'group', 'user'],
     placeholder: 'Add people or groups',
@@ -48,12 +54,12 @@ const position = ref({ left: 0, top: 0, width: 0 });
 
 const sections = computed(() => {
   const text = query.value.trim().toLowerCase();
-  const matches = allPrincipals().filter(
+  const matches = pickablePrincipals(props.viewerId, props.manages).filter(
     (principal) =>
       props.kinds.includes(principal.kind) &&
       (text === '' ||
         principal.name.toLowerCase().includes(text) ||
-        memberNames(principal.id).some((name) => name.toLowerCase().includes(text))),
+        memberNames(principal.id, props.viewerId).some((name) => name.toLowerCase().includes(text))),
   );
   return (['everyone', 'group', 'user'] as const)
     .map((kind) => ({ kind, label: SECTION_LABEL[kind], options: matches.filter((entry) => entry.kind === kind) }))
@@ -66,7 +72,8 @@ const pickable = computed(() =>
 
 function detailOf(principal: Principal): string {
   if (principal.kind !== 'group') return principalDetail(principal);
-  return `${principalDetail(principal)}: ${memberNames(principal.id).join(', ')}`;
+  const names = memberNames(principal.id, props.viewerId);
+  return names.length > 0 ? `${principalDetail(principal)}: ${names.join(', ')}` : principalDetail(principal);
 }
 
 function place(): void {

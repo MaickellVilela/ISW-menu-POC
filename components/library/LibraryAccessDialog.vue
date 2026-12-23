@@ -9,15 +9,17 @@ import LibraryLevelMenu, {
 import LibraryPeoplePicker from '~/components/library/LibraryPeoplePicker.vue';
 import LibraryPrincipalAvatar from '~/components/library/LibraryPrincipalAvatar.vue';
 import {
-  GRANT_LEVELS,
   LEVEL_LABEL,
   LIBRARY_USERS,
   accessEntries,
   accessSummary,
   atLeast,
+  canSeePrincipal,
   coversUser,
+  grantLevelsFor,
   hasPrivilege,
   inheritedEntries,
+  isFormerNode,
   isPrivateNode,
   levelHint,
   levelOf,
@@ -26,6 +28,7 @@ import {
   mergeEntries,
   principalDetail,
   principalOf,
+  userName,
   type AccessEntry,
   type AccessLevel,
   type Grant,
@@ -34,6 +37,7 @@ import {
 } from '~/composables/libraryAccess';
 import {
   KIND_LABEL,
+  dataGaps,
   dependentsOf,
   findNode,
   isRoot,
@@ -67,6 +71,10 @@ const emit = defineEmits<{
 const node = computed(() => findNode(props.nodes, props.nodeId));
 const parent = computed(() => findNode(props.nodes, node.value?.parentId));
 const isPrivate = computed(() => isPrivateNode(props.nodes, props.nodeId));
+/** Kept from someone whose account was deleted: administrators look after it. */
+const isFormer = computed(() => isFormerNode(props.nodes, props.nodeId));
+/** The levels this kind has: "Data access" on data sources, "Commenter" on dashboards and reports. */
+const levels = computed(() => grantLevelsFor(node.value?.kind));
 const level = computed(() => levelOf(props.nodes, props.nodeId, props.userId));
 const canManage = computed(() => !isPrivate.value && atLeast(level.value, 'manager'));
 const canTransfer = computed(
@@ -172,12 +180,23 @@ function boostFor(principal: Principal, own: AccessLevel): string {
   return best ? `${LEVEL_LABEL[best.level]} through ${best.via}` : '';
 }
 
+/**
+ * The product hides the people a person may not see on a list of who has
+ * access. Their entries stay as they are, are saved untouched, and are
+ * counted here instead of named.
+ */
+function shows(principalId: string): boolean {
+  return principalId === node.value?.owner || canSeePrincipal(principalId, props.userId, canManage.value);
+}
+
+const hiddenCount = computed(() => [...after.value.keys()].filter((id) => !shows(id)).length);
+
 const rows = computed<Row[]>(() => {
   const ownerId = node.value?.owner ?? '';
   const direct = new Map(draftGrants.value.map((grant) => [grant.principalId, grant.level]));
   const ids = new Set([...after.value.keys(), ...before.keys()]);
 
-  const list = [...ids].map((id): Row => {
+  const list = [...ids].filter(shows).map((id): Row => {
     const principal = principalOf(id);
     const now = after.value.get(id) ?? null;
     const was = before.get(id) ?? null;
@@ -229,7 +248,7 @@ const unavailable = computed(() =>
 );
 
 function levelOptionsFor(row: Row): LevelMenuOption[] {
-  return GRANT_LEVELS.map((entry) => {
+  return levels.value.map((entry) => {
     const below = row.inherited != null && !atLeast(entry, row.inherited.level);
     return {
       value: entry,
@@ -251,7 +270,7 @@ function noteFor(row: Row): string {
 }
 
 const addOptions = computed<LevelMenuOption[]>(() =>
-  GRANT_LEVELS.map((entry) => ({ value: entry, label: LEVEL_LABEL[entry], hint: levelHint(entry, node.value?.kind) })),
+  levels.value.map((entry) => ({ value: entry, label: LEVEL_LABEL[entry], hint: levelHint(entry, node.value?.kind) })),
 );
 
 function setDirect(principalId: string, next: GrantLevel | null): void {
@@ -402,13 +421,33 @@ const dependents = computed(() => {
   return { total: all.length, visible, hidden: all.length - visible.length };
 });
 
+/** Row and column security, for those who manage the data source, as in the product. */
 const security = computed(() => {
-  if (node.value?.kind !== 'data-source') return '';
-  const rules = node.value.rowSecurityRules ?? 0;
+  if (node.value?.kind !== 'data-source' || !canManage.value) return '';
+  const filters = node.value.rowFilters?.length ?? 0;
+  const rules = node.value.fieldRules?.length ?? 0;
   // Nothing to say when neither is in use.
-  if (rules === 0 && !node.value.columnSecurity) return '';
-  const row = rules === 0 ? 'Row security: off' : `Row security: ${rules} ${rules === 1 ? 'rule' : 'rules'}`;
-  return `${row} \u00b7 Column security: ${node.value.columnSecurity ? 'on' : 'off'}`;
+  if (filters === 0 && rules === 0) return '';
+  const row = filters === 0 ? 'Row security: off' : `Row security: ${filters} ${filters === 1 ? 'filter' : 'filters'}`;
+  const column = rules === 0 ? 'Column security: off' : `Column security: ${rules} ${rules === 1 ? 'rule' : 'rules'}`;
+  return `${row} \u00b7 ${column}`;
+});
+
+/**
+ * Where this content shows less than the list promises: something it is
+ * built on that its owner cannot manage, so its use is not passed on, and the
+ * people on the list who have no access of their own to it.
+ */
+const gaps = computed(() => {
+  if (!node.value || node.value.kind === 'folder' || isPrivate.value) return [];
+  return dataGaps(props.nodes, props.nodeId).map((gap) => ({
+    id: gap.node.id,
+    name: levelOf(props.nodes, gap.node.id, props.userId)
+      ? gap.node.name
+      : `A ${KIND_LABEL[gap.node.kind].toLowerCase()} you can't see`,
+    kind: gap.node.kind,
+    people: joinNames(gap.userIds.map((id) => (id === props.userId ? 'You' : userName(id)))),
+  }));
 });
 
 // --- Leaving with unsaved changes ---
@@ -447,12 +486,13 @@ const candidates = computed(() => {
   return LIBRARY_USERS.filter(
     (user) =>
       user.id !== node.value?.owner &&
+      canSeePrincipal(user.id, props.userId, true) &&
       (text === '' || user.name.toLowerCase().includes(text) || user.email.toLowerCase().includes(text)),
   ).map((user) => principalOf(user.id));
 });
 
 const keepOptions = computed<LevelMenuOption[]>(() =>
-  GRANT_LEVELS.map((entry) => ({ value: entry, label: LEVEL_LABEL[entry], hint: levelHint(entry, node.value?.kind) })),
+  levels.value.map((entry) => ({ value: entry, label: LEVEL_LABEL[entry], hint: levelHint(entry, node.value?.kind) })),
 );
 
 function startTransfer(): void {
@@ -476,6 +516,7 @@ const ownerActions = computed<LevelMenuAction[]>(() => [
 ]);
 
 const title = computed(() => {
+  if (isFormer.value) return 'Kept from a deleted user';
   if (isPrivate.value) return 'Private content';
   if (view.value === 'transfer') return 'Transfer ownership';
   return canManage.value ? 'Manage access' : 'Who has access';
@@ -515,7 +556,14 @@ const BUTTON_PRIMARY =
         <span class="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-canvas text-muted">
           <LibraryIcon kind="private" class="h-4 w-4" />
         </span>
-        <span>
+        <span v-if="isFormer">
+          <span class="block text-sm font-medium text-ink">Only administrators can see this</span>
+          <span class="mt-0.5 block text-sm leading-6 text-muted">
+            It was Private content of {{ nameOf(node?.owner ?? '') }}. Hand it over to someone, or move it to a Shared
+            folder.
+          </span>
+        </span>
+        <span v-else>
           <span class="block text-sm font-medium text-ink">Only you can see this</span>
           <span class="mt-0.5 block text-sm leading-6 text-muted">
             Private content is never shared. To give others access, move or copy it to a Shared folder.
@@ -587,7 +635,14 @@ const BUTTON_PRIMARY =
         </p>
 
         <div v-if="canManage" ref="addEl" class="flex items-center gap-2 px-6 pt-4">
-          <LibraryPeoplePicker :unavailable="unavailable" label="Add people or groups" autofocus @pick="add" />
+          <LibraryPeoplePicker
+            :unavailable="unavailable"
+            :viewer-id="userId"
+            manages
+            label="Add people or groups"
+            autofocus
+            @pick="add"
+          />
           <LibraryLevelMenu
             outlined
             :text="LEVEL_LABEL[addLevel]"
@@ -630,7 +685,7 @@ const BUTTON_PRIMARY =
                 <span
                   v-if="row.detail"
                   class="block truncate text-xs text-muted"
-                  :title="memberNames(row.principal.id).join(', ') || row.detail"
+                  :title="memberNames(row.principal.id, userId).join(', ') || row.detail"
                 >
                   {{ row.detail }}
                 </span>
@@ -676,6 +731,10 @@ const BUTTON_PRIMARY =
             </li>
           </ul>
 
+          <p v-if="hiddenCount > 0" class="mt-1 text-xs leading-5 text-muted">
+            {{ hiddenCount }} more {{ hiddenCount === 1 ? 'person or group has' : 'people or groups have' }} access.
+            You can only see the groups you belong to.
+          </p>
           <p v-if="passingThrough.length > 0" class="mt-1 text-xs leading-5 text-muted">
             {{ joinNames(passingThrough) }} can also see this folder's name, because they have access to something
             inside it.
@@ -753,6 +812,27 @@ const BUTTON_PRIMARY =
           <p v-if="inside" class="mt-2 text-xs leading-5 text-muted">{{ inside }}</p>
         </section>
 
+        <!-- What the people on the list will not see, although they can open this. -->
+        <section v-if="gaps.length > 0" class="border-t border-line px-6 py-3">
+          <p class="flex items-center gap-1.5 text-xs font-semibold text-ink">
+            <LibraryIcon kind="info" class="h-3.5 w-3.5 text-danger" />
+            Some people can open this without seeing all of its data
+          </p>
+          <ul class="mt-1.5">
+            <li v-for="gap in gaps" :key="gap.id" class="flex min-h-[1.75rem] items-baseline gap-2 text-xs leading-5">
+              <LibraryIcon :kind="gap.kind" class="h-3.5 w-3.5 flex-shrink-0 self-center text-muted" />
+              <span class="w-40 flex-shrink-0 truncate text-ink" :title="gap.name">{{ gap.name }}</span>
+              <span class="min-w-0 text-muted">{{ gap.people }}</span>
+            </li>
+          </ul>
+          <p class="mt-1 text-xs leading-5 text-muted">
+            {{ nameOf(node.owner) }}, the owner of this {{ kindLabel.toLowerCase() }}, does not manage
+            {{ gaps.length === 1 ? 'that item' : 'those items' }}, so {{ gaps.length === 1 ? 'its' : 'their' }} use is
+            not passed on. A Manager of {{ gaps.length === 1 ? 'it' : 'them' }} can give these people access:
+            "Data access" is enough on a data source.
+          </p>
+        </section>
+
         <!-- Access that does not come from this list. -->
         <section v-if="dependents || security" class="border-t border-line px-6 py-3">
           <p v-if="security" class="text-xs leading-5 text-muted">
@@ -791,7 +871,9 @@ const BUTTON_PRIMARY =
     <template #footer>
       <template v-if="isPrivate">
         <button type="button" :class="BUTTON_TEXT" @click="emit('close')">Close</button>
-        <button type="button" data-autofocus :class="BUTTON_PRIMARY" @click="emit('share')">Share…</button>
+        <button type="button" data-autofocus :class="BUTTON_PRIMARY" @click="emit('share')">
+          {{ isFormer ? 'Move to Shared…' : 'Share…' }}
+        </button>
       </template>
 
       <template v-else-if="view === 'transfer'">

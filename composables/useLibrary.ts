@@ -1,12 +1,16 @@
 import { computed, ref } from 'vue';
 import type { ConnectorKey } from '~/composables/connectorIcons';
 import {
+  FORMER_USERS,
   LIBRARY_USERS,
   PRIVILEGE_LABEL,
   atLeast,
   currentUserId,
+  hasOwnAccess,
   hasPrivilege,
+  isFormerUser,
   levelOf,
+  privateOwnerOf,
   privateRootId,
   type Grant,
   type GrantLevel,
@@ -15,7 +19,8 @@ import {
 
 /**
  * Library prototype: one tree of folders holding connections, data sources,
- * visuals and dashboards, split into a Private space and a Shared space.
+ * visuals, dashboards and reports, split into a Private space and a Shared
+ * space.
  *
  * A node's space is never stored: it is whichever root the node sits under.
  * Sharing is therefore placement: an item is shared by moving or copying it
@@ -24,7 +29,7 @@ import {
  */
 
 export type LibraryScope = 'private' | 'shared';
-export type LibraryItemKind = 'connection' | 'data-source' | 'visual' | 'dashboard';
+export type LibraryItemKind = 'connection' | 'data-source' | 'visual' | 'dashboard' | 'report';
 export type LibraryNodeKind = 'folder' | LibraryItemKind;
 
 export interface LibraryNode {
@@ -48,12 +53,86 @@ export interface LibraryNode {
   restricted?: boolean;
   /** Visuals: the chart type. */
   visualType?: string;
-  /** Data sources: what the product's list shows as cache and security icons. */
+  /** Data sources: whether the cache is on, and the field names the security dialogs pick from. */
   cache?: boolean;
-  rowSecurityRules?: number;
-  columnSecurity?: boolean;
-  /** Dashboards: the delivery schedule, when there is one. */
-  schedule?: string;
+  fields?: string[];
+  /** Data sources: the product's "Row Security" filters. */
+  rowFilters?: RowFilter[];
+  /** Data sources: the product's "Fields Security" rules. */
+  fieldRules?: FieldRule[];
+  /** Data sources: visual types switched off in "Available Visual Types". */
+  hiddenVisualTypes?: string[];
+  /** Data sources: the product's "Materialized Views" switch. */
+  materializedViews?: boolean;
+  /** Dashboards and reports: the product's "Scheduled Reports". */
+  schedules?: Schedule[];
+}
+
+/** A named row filter: the people it applies to see only the rows that match. */
+export interface RowFilter {
+  id: string;
+  name: string;
+  description?: string;
+  /** Users, groups or the whole tenant. */
+  assigneeIds: string[];
+  field: string;
+  operator: string;
+  values: string;
+}
+
+/** Which fields a set of people may see: only the listed ones (allow) or all but them (forbid). */
+export interface FieldRule {
+  id: string;
+  assigneeIds: string[];
+  mode: 'allow' | 'forbid';
+  fields: string[];
+}
+
+export const SCHEDULE_FREQUENCIES = ['Run Once', 'Daily', 'Days', 'Weekly', 'Monthly', 'Periodically'] as const;
+export type ScheduleFrequency = (typeof SCHEDULE_FREQUENCIES)[number];
+
+/** A stored delivery of a dashboard or report as a file. */
+export interface Schedule {
+  id: string;
+  name: string;
+  method: 'Email' | 'File drop';
+  format: string;
+  frequency: ScheduleFrequency;
+  /** Time of day, e.g. "08:00". */
+  at: string;
+  /** User ids and outside e-mail addresses. */
+  recipients: string[];
+  active: boolean;
+  createdBy: string;
+}
+
+/** The file formats a delivery can use, as the product offers them per kind. */
+export function scheduleFormats(kind: LibraryNodeKind): string[] {
+  return kind === 'report' ? ['PDF', 'XLSX'] : ['PDF', 'PNG', 'XLSX'];
+}
+
+/** What each kind keeps from the product's own list, beyond the common columns. */
+export function hasTags(kind: LibraryNodeKind): boolean {
+  return kind === 'data-source' || kind === 'visual' || kind === 'dashboard' || kind === 'report';
+}
+
+export function canSchedule(kind: LibraryNodeKind): boolean {
+  return kind === 'dashboard' || kind === 'report';
+}
+
+/** One item at a time, and only the kinds the product can embed. */
+export function canEmbed(kind: LibraryNodeKind): boolean {
+  return kind === 'dashboard' || kind === 'report';
+}
+
+/** Reports and connections have no export in the product; connections travel inside the other files. */
+export function canExport(kind: LibraryNodeKind): boolean {
+  return kind === 'data-source' || kind === 'visual' || kind === 'dashboard';
+}
+
+/** The kinds the product lets a person mark as a favorite. */
+export function canFavorite(kind: LibraryNodeKind): boolean {
+  return hasTags(kind);
 }
 
 export type TransferAction = 'move' | 'copy';
@@ -82,7 +161,7 @@ export const CONNECTOR_LABEL: Record<ConnectorKey, string> = {
   snowflake: 'Snowflake',
 };
 
-export const ITEM_KINDS: LibraryItemKind[] = ['connection', 'data-source', 'visual', 'dashboard'];
+export const ITEM_KINDS: LibraryItemKind[] = ['connection', 'data-source', 'visual', 'dashboard', 'report'];
 
 export const KIND_LABEL: Record<LibraryNodeKind, string> = {
   folder: 'Folder',
@@ -90,6 +169,7 @@ export const KIND_LABEL: Record<LibraryNodeKind, string> = {
   'data-source': 'Data source',
   visual: 'Visual',
   dashboard: 'Dashboard',
+  report: 'Report',
 };
 
 export const KIND_PLURAL_LABEL: Record<LibraryItemKind, string> = {
@@ -97,7 +177,26 @@ export const KIND_PLURAL_LABEL: Record<LibraryItemKind, string> = {
   'data-source': 'Data sources',
   visual: 'Visuals',
   dashboard: 'Dashboards',
+  report: 'Reports',
 };
+
+/** The Library lists every type. */
+export const LIBRARY_PATH = '/library';
+
+/**
+ * The type pages are pages of their own, beside the Library, as in the product.
+ * Data sources use /sources because /data-sources is the canvas of one source.
+ */
+export const KIND_PATH: Record<LibraryItemKind, string> = {
+  connection: '/connections',
+  'data-source': '/sources',
+  visual: '/visuals',
+  dashboard: '/dashboards',
+  report: '/reports',
+};
+
+/** An item to select once the page it is listed on has opened. */
+export const revealOnArrival = ref<string | null>(null);
 
 export const SCOPE_LABEL: Record<LibraryScope, string> = {
   private: 'Private',
@@ -129,6 +228,17 @@ export function pathTo(nodes: LibraryNode[], id: string): LibraryNode[] {
 export function scopeOf(nodes: LibraryNode[], id: string): LibraryScope {
   const [root] = pathTo(nodes, id);
   return root?.id === SHARED_ROOT_ID ? 'shared' : 'private';
+}
+
+/** The person whose Private space the node is in, or null for Shared content. */
+export function spaceOwnerOf(nodes: LibraryNode[], id: string): string | null {
+  const [root] = pathTo(nodes, id);
+  return root ? privateOwnerOf(root.id) : null;
+}
+
+/** True for the kept Private space of someone whose account was deleted. */
+export function isFormerSpace(nodes: LibraryNode[], id: string): boolean {
+  return isFormerUser(spaceOwnerOf(nodes, id));
 }
 
 export function childrenOf(nodes: LibraryNode[], parentId: string): LibraryNode[] {
@@ -229,7 +339,7 @@ export function dependentsOf(nodes: LibraryNode[], id: string): LibraryNode[] {
 export function builtOnOf(nodes: LibraryNode[], node: LibraryNode): LibraryNode[] {
   if (node.kind === 'folder' || node.kind === 'connection') return [];
   const wanted: LibraryItemKind = node.kind === 'data-source' ? 'connection' : 'data-source';
-  const candidates = node.kind === 'dashboard' ? [...dependenciesOf(nodes, [node.id])] : (node.builtOn ?? []);
+  const candidates = node.kind === 'dashboard' || node.kind === 'report' ? [...dependenciesOf(nodes, [node.id])] : (node.builtOn ?? []);
   return candidates
     .map((id) => findNode(nodes, id))
     .filter((entry): entry is LibraryNode => entry?.kind === wanted);
@@ -242,6 +352,63 @@ export function subtypeOf(node: LibraryNode): string | null {
     return node.connector ? CONNECTOR_LABEL[node.connector] : null;
   }
   return null;
+}
+
+// --- Using what content is built on ---
+
+/**
+ * Whether content hands the use of something it is built on to the people who
+ * can open it. This is the product's cap on the share cascade, in levels: the
+ * content's owner has to be able to manage access to what it is built on.
+ * Otherwise each person needs access of their own.
+ */
+export function passesOn(nodes: LibraryNode[], contentId: string, dependencyId: string): boolean {
+  const content = findNode(nodes, contentId);
+  return content != null && atLeast(levelOf(nodes, dependencyId, content.owner), 'manager');
+}
+
+/**
+ * How the person can use an item's data or content: on their `own` access
+ * ("Data access" counts), `through` something they can open that is built on
+ * it, or not at all.
+ */
+export function reachOf(nodes: LibraryNode[], id: string, userId: string): 'own' | 'through' | null {
+  if (hasOwnAccess(nodes, id, userId)) return 'own';
+  const seen = new Set<string>();
+  const queue = [id];
+  while (queue.length > 0) {
+    const current = queue.pop() as string;
+    for (const dependent of dependentsOf(nodes, current)) {
+      if (seen.has(dependent.id) || !passesOn(nodes, dependent.id, current)) continue;
+      seen.add(dependent.id);
+      if (levelOf(nodes, dependent.id, userId)) return 'through';
+      queue.push(dependent.id);
+    }
+  }
+  return null;
+}
+
+export interface DataGap {
+  /** What the content is built on. */
+  node: LibraryNode;
+  /** People who can open the content and cannot use this part of it. */
+  userIds: string[];
+}
+
+/**
+ * Where content shows less than its audience expects: each thing it is built
+ * on, with the people who can open the content but cannot use that part.
+ */
+export function dataGaps(nodes: LibraryNode[], contentId: string): DataGap[] {
+  const audience = LIBRARY_USERS.filter((user) => levelOf(nodes, contentId, user.id) != null);
+  return [...dependenciesOf(nodes, [contentId])]
+    .map((id) => findNode(nodes, id))
+    .filter((node): node is LibraryNode => node != null && node.kind !== 'connection')
+    .map((node) => ({
+      node,
+      userIds: audience.filter((user) => reachOf(nodes, node.id, user.id) == null).map((user) => user.id),
+    }))
+    .filter((gap) => gap.userIds.length > 0);
 }
 
 // --- Rules ---
@@ -287,6 +454,9 @@ export function checkTransfer(
 
   const targetScope = scopeOf(nodes, targetId);
   if (targetScope === 'private') {
+    if (isFormerSpace(nodes, targetId)) {
+      return { ok: false, reason: 'This space is kept from a deleted user. Nothing can be added to it.' };
+    }
     if (levelOf(nodes, targetId, userId) !== 'owner') return { ok: false, reason: 'This Private space is not yours.' };
   } else if (isRoot(target)) {
     if (sources.some((source) => source.kind !== 'folder')) {
@@ -390,16 +560,23 @@ export function checkCreate(
   if (!parent || parent.kind !== 'folder') return { ok: false };
 
   const privilege: LibraryPrivilege = kind === 'folder' ? 'create-folders' : `create:${kind}`;
-  const needsPrivilege = { ok: false, reason: `Needs the "${PRIVILEGE_LABEL[privilege]}" privilege.` };
+  const lacksPrivilege = needsPrivilege(privilege);
+  // The product's wording at the quota.
+  const atQuota = kind !== 'folder' && countOf(nodes, kind) >= QUOTA[kind];
 
   if (scopeOf(nodes, parentId) === 'private') {
+    if (isFormerSpace(nodes, parentId)) {
+      return { ok: false, reason: 'This space is kept from a deleted user. Nothing can be added to it.' };
+    }
     if (levelOf(nodes, parentId, userId) !== 'owner') return { ok: false };
-    return kind === 'folder' || hasPrivilege(userId, privilege) ? { ok: true } : needsPrivilege;
+    if (kind !== 'folder' && !hasPrivilege(userId, privilege)) return lacksPrivilege;
+    return atQuota ? { ok: false, reason: 'Limit exhausted' } : { ok: true };
   }
   if (isRoot(parent) && kind !== 'folder') {
     return { ok: false, reason: 'Shared holds folders only. Open a folder first.' };
   }
-  if (!hasPrivilege(userId, privilege)) return needsPrivilege;
+  if (!hasPrivilege(userId, privilege)) return lacksPrivilege;
+  if (atQuota) return { ok: false, reason: 'Limit exhausted' };
   if (!isRoot(parent) && !atLeast(levelOf(nodes, parentId, userId), 'editor')) {
     return { ok: false, reason: `You need Editor access to add to "${parent.name}".` };
   }
@@ -435,6 +612,159 @@ export function checkDelete(nodes: LibraryNode[], ids: string[], userId: string)
   return { ok: true };
 }
 
+// --- What each list of the product could do with an item, kept here ---
+
+/** Limits per kind for the tenant, as the product's quotas. At the limit, Create says "Limit exhausted". */
+export const QUOTA: Record<LibraryItemKind, number> = {
+  connection: 8,
+  'data-source': 20,
+  visual: 40,
+  dashboard: 30,
+  report: 10,
+};
+
+export function countOf(nodes: LibraryNode[], kind: LibraryItemKind): number {
+  return nodes.filter((node) => node.kind === kind).length;
+}
+
+function needsPrivilege(privilege: LibraryPrivilege): TransferVerdict {
+  return { ok: false, reason: `Needs the "${PRIVILEGE_LABEL[privilege]}" privilege.` };
+}
+
+/** Tags are attached by whoever can change the item, as in the product's save dialogs. */
+export function checkTags(nodes: LibraryNode[], id: string, userId: string): TransferVerdict {
+  const node = findNode(nodes, id);
+  if (!node || !hasTags(node.kind)) return { ok: false, reason: 'Only data sources, visuals, dashboards and reports have tags.' };
+  return atLeast(levelOf(nodes, id, userId), 'editor')
+    ? { ok: true }
+    : { ok: false, reason: `You need Editor access to change the tags of "${node.name}".` };
+}
+
+/**
+ * Row and field security. The product shows them to people who manage the
+ * permissions of sources; with that privilege retired, it is the Manager level.
+ */
+export function checkSecurity(nodes: LibraryNode[], id: string, userId: string): TransferVerdict {
+  const node = findNode(nodes, id);
+  if (!node || node.kind !== 'data-source') return { ok: false, reason: 'Only data sources have row and field security.' };
+  return atLeast(levelOf(nodes, id, userId), 'manager')
+    ? { ok: true }
+    : { ok: false, reason: `You need Manager access to "${node.name}" to see or change its data security.` };
+}
+
+/** Scheduling needs the product's privilege and being able to open the item. */
+export function checkSchedule(nodes: LibraryNode[], id: string, userId: string): TransferVerdict {
+  const node = findNode(nodes, id);
+  if (!node || !canSchedule(node.kind)) return { ok: false, reason: 'Only dashboards and reports can be scheduled.' };
+  return hasPrivilege(userId, 'schedule') ? { ok: true } : needsPrivilege('schedule');
+}
+
+export function checkEmbed(nodes: LibraryNode[], ids: string[], userId: string): TransferVerdict {
+  if (ids.length !== 1) return { ok: false, reason: 'Embed works on one item at a time.' };
+  const node = findNode(nodes, ids[0]);
+  if (!node || !canEmbed(node.kind)) return { ok: false, reason: 'Only dashboards and reports can be embedded.' };
+  return hasPrivilege(userId, 'embed') ? { ok: true } : needsPrivilege('embed');
+}
+
+/** "Export Selected Items": data sources, visuals and dashboards, with what they are built on. */
+export function checkExport(nodes: LibraryNode[], ids: string[], userId: string): TransferVerdict {
+  const targets = ids.map((id) => findNode(nodes, id)).filter((node): node is LibraryNode => node != null);
+  if (targets.length === 0) return { ok: false };
+  const refused = targets.find((node) => !canExport(node.kind));
+  if (refused) {
+    return {
+      ok: false,
+      reason:
+        refused.kind === 'folder'
+          ? 'Folders are not exported. Select the items inside.'
+          : `${KIND_PLURAL_LABEL[refused.kind as LibraryItemKind]} can't be exported, as today.`,
+    };
+  }
+  return hasPrivilege(userId, 'export') ? { ok: true } : needsPrivilege('export');
+}
+
+export function checkImport(nodes: LibraryNode[], parentId: string, userId: string): TransferVerdict {
+  if (!hasPrivilege(userId, 'import')) return needsPrivilege('import');
+  const parent = findNode(nodes, parentId);
+  if (!parent || (isRoot(parent) && scopeOf(nodes, parentId) === 'shared')) {
+    return { ok: false, reason: 'Shared holds folders only. Open a folder first.' };
+  }
+  return scopeOf(nodes, parentId) === 'private' || atLeast(levelOf(nodes, parentId, userId), 'editor')
+    ? { ok: true }
+    : { ok: false, reason: `You need Editor access to add to "${parent.name}".` };
+}
+
+/** Clear Cache and Materialized Views need Write on the source: the Editor level. */
+export function checkSourceTool(nodes: LibraryNode[], id: string, userId: string): TransferVerdict {
+  const node = findNode(nodes, id);
+  if (!node || node.kind !== 'data-source') return { ok: false };
+  return atLeast(levelOf(nodes, id, userId), 'editor')
+    ? { ok: true }
+    : { ok: false, reason: `You need Editor access to "${node.name}".` };
+}
+
+/** "Available Visual Types" stays with administrators, as in the product. */
+export function checkVisualTypes(nodes: LibraryNode[], id: string, userId: string): TransferVerdict {
+  const node = findNode(nodes, id);
+  if (!node || node.kind !== 'data-source') return { ok: false };
+  return hasPrivilege(userId, 'administer') ? { ok: true } : needsPrivilege('administer');
+}
+
+/** Handing over is for what is kept from a deleted user, and for administrators. */
+export function checkHandOver(nodes: LibraryNode[], ids: string[], userId: string): TransferVerdict {
+  if (ids.length === 0 || !ids.every((id) => isFormerSpace(nodes, id))) return { ok: false };
+  if (ids.some((id) => findNode(nodes, id)?.parentId == null)) {
+    return { ok: false, reason: 'Open the space and choose what to hand over.' };
+  }
+  if (!hasPrivilege(userId, 'administer')) return needsPrivilege('administer');
+
+  // What it is built on goes along. Nothing left behind may still be built on that,
+  // or it would depend on someone else's Private content.
+  const from = spaceOwnerOf(nodes, ids[0]);
+  const going = subtreeIds(nodes, ids);
+  for (const id of dependenciesOf(nodes, ids)) if (spaceOwnerOf(nodes, id) === from) going.add(id);
+  for (const id of going) {
+    const stays = dependentsOf(nodes, id).find((node) => !going.has(node.id) && spaceOwnerOf(nodes, node.id) === from);
+    if (stays) {
+      return {
+        ok: false,
+        reason: `"${findNode(nodes, id)?.name}" is also used by "${stays.name}", which would stay behind. Hand them over together.`,
+      };
+    }
+  }
+  return { ok: true };
+}
+
+/**
+ * Gives content kept from a deleted user to someone else: it goes to their
+ * Private space, in a folder named after where it came from, with whatever it
+ * is built on in the same space.
+ */
+export function handOverNodes(
+  nodes: LibraryNode[],
+  ids: string[],
+  toUserId: string,
+  now: string = new Date().toISOString(),
+): LibraryNode[] {
+  const top = topLevelIds(nodes, ids);
+  const from = spaceOwnerOf(nodes, top[0]);
+  const going = subtreeIds(nodes, top);
+  const along = [...dependenciesOf(nodes, top)].filter((id) => !going.has(id) && spaceOwnerOf(nodes, id) === from);
+  const home = privateRootId(toUserId);
+  const folderName = `From ${LIBRARY_USERS.concat(FORMER_USERS).find((user) => user.id === from)?.name ?? 'a former user'}`;
+
+  let result = nodes;
+  let folder = childrenOf(result, home).find((node) => node.kind === 'folder' && node.name === folderName);
+  if (!folder) {
+    folder = { id: nextId('folder'), name: folderName, kind: 'folder', parentId: home, owner: toUserId, modifiedAt: now };
+    result = [...result, folder];
+  }
+  for (const id of [...top, ...topLevelIds(result, along)]) {
+    result = relocate(result, id, folder.id, INHERITS, toUserId);
+  }
+  return result;
+}
+
 let idCounter = 0;
 
 function nextId(prefix: string): string {
@@ -457,18 +787,43 @@ function landingAccess(intoRoot: boolean, grants: Grant[] | null | undefined): L
   return intoRoot ? OWNER_ONLY : INHERITS;
 }
 
-/**
- * What a dependency that comes along starts with. It follows the product's
- * share cascade: a visual gets the same audience as the dashboard, while data
- * sources and connections stay with their owner and are used through it.
- */
-function companionAccess(node: LibraryNode, main: LandingAccess): LandingAccess {
-  return node.kind === 'visual' ? main : OWNER_ONLY;
-}
-
 export interface TransferOptions {
   /** "Only specific people": the sources land Restricted with these grants. */
   grants?: Grant[] | null;
+  /** Shared folder for the data sources and connections that come along. The destination when left out. */
+  dataFolderId?: string | null;
+  /** Data sources that come along and that the folder's people may also build on. */
+  openSourceIds?: string[];
+  /** Who is acting. Content taken out of a deleted person's space becomes theirs. */
+  actorId?: string;
+}
+
+/** True for what is data, not presentation: it is never duplicated or widened as a side effect. */
+export function isDataKind(kind: LibraryNodeKind): boolean {
+  return kind === 'data-source' || kind === 'connection';
+}
+
+/**
+ * What a dependency that comes along starts with. It follows the product's
+ * share cascade. A visual gets the same audience as what is shared. A data
+ * source lands with its owner only and is used through the content, which is
+ * the product's "Data Access" without "Read", unless the person opens it to
+ * the folder. A connection always lands with its owner only: sharing never
+ * reaches a connection in the product.
+ */
+function companionAccess(node: LibraryNode, main: LandingAccess, options: TransferOptions): LandingAccess {
+  if (!isDataKind(node.kind)) return main;
+  return node.kind === 'data-source' && options.openSourceIds?.includes(node.id) ? INHERITS : OWNER_ONLY;
+}
+
+/**
+ * Whether a dependency travels as the original or as a copy. Data is never
+ * copied along: a second connection would repeat the credentials, and a second
+ * data source would have to be kept in step. The private original keeps
+ * working, because Private content may be built on Shared content.
+ */
+export function companionAction(node: LibraryNode, action: TransferAction): TransferAction {
+  return isDataKind(node.kind) ? 'move' : action;
 }
 
 export function moveNodes(
@@ -485,27 +840,54 @@ export function moveNodes(
   const main = landingAccess(intoRoot, options.grants);
 
   let result = nodes;
-  const relocate = (id: string, parentId: string, access: LandingAccess | null): void => {
-    const source = findNode(result, id);
-    if (!source || source.parentId === parentId) return;
-    const name = uniqueName(result, parentId, source.name, source.kind, id);
-    // Crossing between Private and Shared resets the access of everything that moves.
-    const inside = access ? subtreeIds(result, [id]) : null;
-    result = result.map((node) => {
-      if (node.id === id) return { ...node, parentId, name, ...(access ?? {}) };
-      return inside?.has(node.id) ? { ...node, ...INHERITS } : node;
-    });
-  };
-
   for (const id of top) {
     const crossing = scopeOf(result, id) !== targetScope;
-    relocate(id, targetId, crossing ? (targetScope === 'shared' ? main : INHERITS) : null);
+    const access = crossing ? (targetScope === 'shared' ? main : INHERITS) : null;
+    result = relocate(result, id, targetId, access, newOwnerFor(result, id, targetId, options));
   }
   // The Shared root holds folders only, so dependencies go inside the first folder moved.
   const companionHome = intoRoot ? top[0] : targetId;
-  for (const companion of companions) relocate(companion.id, companionHome, companionAccess(companion, main));
+  for (const companion of companions) {
+    const home = isDataKind(companion.kind) ? (options.dataFolderId ?? companionHome) : companionHome;
+    const owner = newOwnerFor(result, companion.id, home, options);
+    result = relocate(result, companion.id, home, companionAccess(companion, main, options), owner);
+  }
 
   return result;
+}
+
+/**
+ * Puts a node in another folder. `access` is given when it crosses between
+ * Private and Shared, which resets the access of everything that moves.
+ */
+function relocate(
+  nodes: LibraryNode[],
+  id: string,
+  parentId: string,
+  access: LandingAccess | null,
+  ownerId: string | null,
+): LibraryNode[] {
+  const source = findNode(nodes, id);
+  if (!source || source.parentId === parentId) return nodes;
+  const name = uniqueName(nodes, parentId, source.name, source.kind, id);
+  const inside = access || ownerId ? subtreeIds(nodes, [id]) : null;
+  const owner = ownerId ? { owner: ownerId } : {};
+  return nodes.map((node) => {
+    if (node.id === id) return { ...node, parentId, name, ...(access ?? {}), ...owner };
+    return inside?.has(node.id) ? { ...node, ...(access ? INHERITS : {}), ...owner } : node;
+  });
+}
+
+/**
+ * Who owns something after it moves: the person whose Private space it goes
+ * to, or whoever takes it out of a deleted person's space. Null leaves the
+ * owner as it is.
+ */
+function newOwnerFor(nodes: LibraryNode[], id: string, targetId: string, options: TransferOptions): string | null {
+  const from = spaceOwnerOf(nodes, id);
+  const to = spaceOwnerOf(nodes, targetId);
+  if (to && to !== from) return to;
+  return isFormerUser(from) && !to ? (options.actorId ?? null) : null;
 }
 
 export interface CopyResult {
@@ -553,10 +935,16 @@ export function copyNodes(
     createdIds.push(cloneInto(source, targetId, uniqueName(result, targetId, base, source.kind), main));
   }
 
+  // Visuals are copied along with what is built on them. Data moves: see `companionAction`.
   const companionHome = intoRoot ? createdIds[0] : targetId;
   for (const companion of toShared ? privateDependencies(nodes, top) : []) {
-    const name = uniqueName(result, companionHome, companion.name, companion.kind);
-    cloneInto(companion, companionHome, name, companionAccess(companion, main));
+    const access = companionAccess(companion, main, options);
+    if (isDataKind(companion.kind)) {
+      const home = options.dataFolderId ?? companionHome;
+      result = relocate(result, companion.id, home, access, newOwnerFor(result, companion.id, home, options));
+    } else {
+      cloneInto(companion, companionHome, uniqueName(result, companionHome, companion.name, companion.kind), access);
+    }
   }
 
   // Copies made together point at each other, not at the originals.
@@ -583,6 +971,12 @@ export function validateName(name: string): string | null {
 
 // --- Seed content ---
 
+/** Field names for the security dialogs when a data source lists none of its own. */
+export const DEFAULT_FIELDS = ['Region', 'Country', 'Segment', 'Account', 'Owner', 'Amount', 'Cost', 'Date'];
+
+/** The tenant's tags: shared by everyone, unique whatever the case, as in the product. */
+const SEED_TAGS = ['campaigns', 'churn', 'close', 'draft', 'finance', 'growth', 'kpi', 'ledger', 'support', 'web'];
+
 function seedNodes(): LibraryNode[] {
   const at = (date: string, time = '12:00') => `${date}T${time}:00.000Z`;
   const john = 'john';
@@ -590,7 +984,9 @@ function seedNodes(): LibraryNode[] {
   const diego = 'diego';
   const tom = 'tom';
   const mei = 'mei';
+  const sam = 'sam';
   const mine = privateRootId(john);
+  const sams = privateRootId(sam);
 
   return [
     // One Private root per person. Nobody else ever sees inside it.
@@ -605,6 +1001,25 @@ function seedNodes(): LibraryNode[] {
       }),
     ),
 
+    // Kept from a deleted user: administrators see it under "Former users".
+    ...FORMER_USERS.map(
+      (user): LibraryNode => ({
+        id: privateRootId(user.id),
+        name: user.name,
+        kind: 'folder',
+        parentId: null,
+        owner: user.id,
+        modifiedAt: at('2026-11-28'),
+        description: `${user.name}'s Private space. ${user.role}.`,
+      }),
+    ),
+    { id: 'f-support', name: 'Support analysis', kind: 'folder', parentId: sams, owner: sam, modifiedAt: at('2026-11-20', '15:30') },
+    { id: 'f-zendesk', name: 'Helpdesk export', kind: 'connection', parentId: 'f-support', owner: sam, modifiedAt: at('2026-08-02', '09:10'), connector: 'postgresql' },
+    { id: 'f-backlog-ds', name: 'Ticket backlog', kind: 'data-source', parentId: 'f-support', owner: sam, modifiedAt: at('2026-11-20', '15:30'), connector: 'postgresql', builtOn: ['f-zendesk'], tags: ['support'], cache: true },
+    { id: 'f-backlog-vis', name: 'Backlog by age', kind: 'visual', parentId: 'f-support', owner: sam, modifiedAt: at('2026-11-18', '11:00'), visualType: 'Bars', builtOn: ['f-backlog-ds'], tags: ['support'] },
+    { id: 'f-backlog', name: 'Backlog review', kind: 'dashboard', parentId: 'f-support', owner: sam, modifiedAt: at('2026-11-19', '16:45'), builtOn: ['f-backlog-vis'], description: 'Open tickets by age and team.', tags: ['support'] },
+    { id: 'f-notes', name: 'SLA scratch', kind: 'report', parentId: sams, owner: sam, modifiedAt: at('2026-10-30', '10:20'), builtOn: ['f-backlog-ds'] },
+
     { id: 'p-drafts', name: 'Drafts', kind: 'folder', parentId: mine, owner: john, modifiedAt: at('2026-12-09', '16:20') },
     { id: 'p-churn-ds', name: 'Churn exploration', kind: 'data-source', parentId: 'p-drafts', owner: john, modifiedAt: at('2026-12-09', '16:20'), connector: 'postgresql', builtOn: ['p-local-pg'], description: 'Churn signals joined from orders and support tickets.', tags: ['churn', 'draft'], cache: false },
     { id: 'p-churn-vis', name: 'Churn by cohort', kind: 'visual', parentId: 'p-drafts', owner: john, modifiedAt: at('2026-12-08', '10:05'), visualType: 'Bars', builtOn: ['p-churn-ds'], description: 'Churn rate by signup cohort.', tags: ['churn'] },
@@ -612,6 +1027,7 @@ function seedNodes(): LibraryNode[] {
     { id: 'p-sandbox', name: 'Sandbox', kind: 'folder', parentId: mine, owner: john, modifiedAt: at('2026-11-30', '09:12') },
     { id: 'p-local-pg', name: 'Local Postgres', kind: 'connection', parentId: 'p-sandbox', owner: john, modifiedAt: at('2026-11-18', '14:02'), connector: 'postgresql', description: 'Local database for experiments.' },
     { id: 'p-orders', name: 'Sample orders', kind: 'data-source', parentId: 'p-sandbox', owner: john, modifiedAt: at('2026-11-30', '09:12'), connector: 'postgresql', builtOn: ['p-local-pg'], cache: true },
+    { id: 'p-orders-report', name: 'Orders listing', kind: 'report', parentId: 'p-sandbox', owner: john, modifiedAt: at('2026-11-29', '10:40'), builtOn: ['p-orders'], description: 'Every order line, grouped by customer.' },
     { id: 'p-experiments', name: 'Experiments', kind: 'folder', parentId: 'p-sandbox', owner: john, modifiedAt: at('2026-11-21', '17:45') },
     { id: 'p-forecast-test', name: 'Forecast test', kind: 'visual', parentId: 'p-experiments', owner: john, modifiedAt: at('2026-11-21', '17:45'), visualType: 'Line', builtOn: ['p-orders'] },
     { id: 'p-snowflake', name: 'My Snowflake trial', kind: 'connection', parentId: mine, owner: john, modifiedAt: at('2026-10-02', '08:30'), connector: 'snowflake' },
@@ -628,9 +1044,21 @@ function seedNodes(): LibraryNode[] {
     { id: 's-finance', name: 'Finance', kind: 'folder', parentId: SHARED_ROOT_ID, owner: priya, modifiedAt: at('2026-12-11', '08:45'), restricted: true, grants: [{ principalId: 'g-finance', level: 'editor' }, { principalId: john, level: 'viewer' }], description: 'Finance reporting and the data behind it.' },
     { id: 's-fin-conn', name: 'Finance Warehouse', kind: 'connection', parentId: 's-finance', owner: priya, modifiedAt: at('2026-06-14', '10:00'), connector: 'snowflake' },
     // Restricted inside the folder: the Finance team only, so John cannot see it.
-    { id: 's-ledger', name: 'General Ledger', kind: 'data-source', parentId: 's-finance', owner: priya, modifiedAt: at('2026-11-03', '11:30'), connector: 'snowflake', builtOn: ['s-fin-conn'], restricted: true, grants: [{ principalId: 'g-finance', level: 'viewer' }], description: 'Posted journal lines from the finance warehouse.', tags: ['finance', 'ledger'], cache: true, rowSecurityRules: 2, columnSecurity: true },
+    { id: 's-ledger', name: 'General Ledger', kind: 'data-source', parentId: 's-finance', owner: priya, modifiedAt: at('2026-11-03', '11:30'), connector: 'snowflake', builtOn: ['s-fin-conn'], restricted: true, grants: [{ principalId: 'g-finance', level: 'viewer' }], description: 'Posted journal lines from the finance warehouse.', tags: ['finance', 'ledger'], cache: true,
+      fields: ['Entity', 'Account', 'Cost center', 'Period', 'Amount', 'Salary band', 'Posted by'],
+      rowFilters: [
+        { id: 'rf-emea', name: 'EMEA entities', description: 'Controllers see their own region.', assigneeIds: ['ann'], field: 'Entity', operator: 'is one of', values: 'UK, DE, FR' },
+        { id: 'rf-open', name: 'Open periods only', assigneeIds: ['g-finance'], field: 'Period', operator: 'is after', values: '2026-01' },
+      ],
+      fieldRules: [{ id: 'fr-salary', assigneeIds: ['g-finance'], mode: 'forbid', fields: ['Salary band'] }],
+    },
     { id: 's-rev-budget', name: 'Revenue vs. budget', kind: 'visual', parentId: 's-finance', owner: priya, modifiedAt: at('2026-12-02', '14:20'), visualType: 'Bars and line', builtOn: ['s-ledger'], tags: ['finance'] },
-    { id: 's-close', name: 'Monthly close', kind: 'dashboard', parentId: 's-finance', owner: priya, modifiedAt: at('2026-12-11', '08:45'), builtOn: ['s-rev-budget'], description: 'Close status, accruals and variance for the month.', tags: ['finance', 'close'], schedule: 'Monthly, on day 1 at 08:00' },
+    { id: 's-close', name: 'Monthly close', kind: 'dashboard', parentId: 's-finance', owner: priya, modifiedAt: at('2026-12-11', '08:45'), builtOn: ['s-rev-budget'], description: 'Close status, accruals and variance for the month.', tags: ['finance', 'close'],
+      schedules: [{ id: 'sc-close', name: 'Close pack', method: 'Email', format: 'PDF', frequency: 'Monthly', at: '08:00', recipients: ['g-finance', 'cfo@example.com'], active: true, createdBy: priya }],
+    },
+    { id: 's-accruals', name: 'Accruals detail', kind: 'report', parentId: 's-finance', owner: priya, modifiedAt: at('2026-12-04', '09:15'), builtOn: ['s-ledger'], description: 'Accrual lines by cost center.', tags: ['finance', 'close'],
+      schedules: [{ id: 'sc-accruals', name: 'Weekly accruals', method: 'Email', format: 'XLSX', frequency: 'Weekly', at: '07:30', recipients: ['ann'], active: true, createdBy: priya }],
+    },
     { id: 's-quarterly', name: 'Quarterly reviews', kind: 'folder', parentId: 's-finance', owner: priya, modifiedAt: at('2026-10-15', '16:00') },
     { id: 's-q3', name: 'Q3 2026 review', kind: 'dashboard', parentId: 's-quarterly', owner: priya, modifiedAt: at('2026-10-15', '16:00'), builtOn: ['s-rev-budget'], tags: ['finance'] },
     { id: 's-q2', name: 'Q2 2026 review', kind: 'dashboard', parentId: 's-quarterly', owner: john, modifiedAt: at('2026-07-12', '12:25'), builtOn: ['s-rev-budget'], tags: ['finance'] },
@@ -640,14 +1068,22 @@ function seedNodes(): LibraryNode[] {
     { id: 's-mkt-conn', name: 'Campaign Lake', kind: 'connection', parentId: 's-marketing', owner: diego, modifiedAt: at('2026-05-22', '13:00'), connector: 'bigquery', description: 'Campaign and web analytics lake.' },
     { id: 's-campaigns', name: 'Marketing Campaigns', kind: 'data-source', parentId: 's-marketing', owner: diego, modifiedAt: at('2026-12-07', '09:30'), connector: 'bigquery', builtOn: ['s-mkt-conn'], tags: ['campaigns'], cache: true },
     { id: 's-spend', name: 'Spend by channel', kind: 'visual', parentId: 's-marketing', owner: john, modifiedAt: at('2026-11-26', '15:10'), visualType: 'Stacked bars', builtOn: ['s-campaigns'], description: 'Media spend split by channel.', tags: ['campaigns'] },
-    { id: 's-performance', name: 'Campaign performance', kind: 'dashboard', parentId: 's-marketing', owner: diego, modifiedAt: at('2026-12-05', '17:35'), builtOn: ['s-spend', 's-funnel'], tags: ['campaigns'], schedule: 'Weekly, on Monday at 07:00' },
+    { id: 's-performance', name: 'Campaign performance', kind: 'dashboard', parentId: 's-marketing', owner: diego, modifiedAt: at('2026-12-05', '17:35'), builtOn: ['s-spend', 's-funnel'], tags: ['campaigns'],
+      schedules: [
+        { id: 'sc-perf', name: 'Monday performance', method: 'Email', format: 'PDF', frequency: 'Weekly', at: '07:00', recipients: ['g-marketing'], active: true, createdBy: diego },
+        { id: 'sc-perf-x', name: 'Agency extract', method: 'Email', format: 'XLSX', frequency: 'Monthly', at: '06:00', recipients: ['agency@example.com'], active: false, createdBy: john },
+      ],
+    },
+    { id: 's-spend-report', name: 'Spend by campaign', kind: 'report', parentId: 's-marketing', owner: john, modifiedAt: at('2026-12-02', '13:05'), builtOn: ['s-campaigns'], tags: ['campaigns'] },
     { id: 's-campaigns-2026', name: 'Campaigns 2026', kind: 'folder', parentId: 's-marketing', owner: diego, modifiedAt: at('2026-09-18', '10:40') },
     { id: 's-funnel', name: 'Launch funnel', kind: 'visual', parentId: 's-campaigns-2026', owner: diego, modifiedAt: at('2026-09-18', '10:40'), visualType: 'Funnel', builtOn: ['s-campaigns'] },
 
     // Everyone can view Sales; its connection is restricted to the Sales team.
     { id: 's-sales', name: 'Sales', kind: 'folder', parentId: SHARED_ROOT_ID, owner: tom, modifiedAt: at('2026-12-03', '11:15'), restricted: true, grants: [{ principalId: 'g-sales', level: 'editor' }, { principalId: 'everyone', level: 'viewer' }] },
     { id: 's-crm', name: 'CRM Replica', kind: 'connection', parentId: 's-sales', owner: tom, modifiedAt: at('2026-04-09', '09:00'), connector: 'redshift', restricted: true, grants: [{ principalId: 'g-sales', level: 'viewer' }] },
-    { id: 's-opps', name: 'Opportunities', kind: 'data-source', parentId: 's-sales', owner: tom, modifiedAt: at('2026-11-28', '14:50'), connector: 'redshift', builtOn: ['s-crm'], cache: true, rowSecurityRules: 1 },
+    { id: 's-opps', name: 'Opportunities', kind: 'data-source', parentId: 's-sales', owner: tom, modifiedAt: at('2026-11-28', '14:50'), connector: 'redshift', builtOn: ['s-crm'], cache: true,
+      rowFilters: [{ id: 'rf-region', name: 'Own region', assigneeIds: ['g-sales'], field: 'Region', operator: 'is', values: 'user attribute: region' }],
+    },
     { id: 's-pipeline', name: 'Pipeline by stage', kind: 'visual', parentId: 's-sales', owner: tom, modifiedAt: at('2026-12-03', '11:15'), visualType: 'Bars', builtOn: ['s-opps'] },
     { id: 's-forecast', name: 'Sales forecast', kind: 'dashboard', parentId: 's-sales', owner: tom, modifiedAt: at('2026-12-01', '16:05'), builtOn: ['s-pipeline'], description: 'Forecast against quota by region.' },
 
@@ -661,9 +1097,22 @@ function seedNodes(): LibraryNode[] {
     { id: 's-traffic', name: 'Traffic by source', kind: 'visual', parentId: 's-analytics', owner: john, modifiedAt: at('2026-12-08', '09:20'), visualType: 'Line', builtOn: ['s-web-ds'], tags: ['web'] },
     { id: 's-growth', name: 'Growth overview', kind: 'dashboard', parentId: 's-analytics', owner: john, modifiedAt: at('2026-12-09', '15:00'), builtOn: ['s-traffic', 's-spend'], description: 'Traffic, spend and signups in one place.', tags: ['growth'] },
 
+    // What was shared before folders existed. The folder is open so everyone can reach it; each item is
+    // Restricted and keeps exactly the people it had, so nobody gains access on the first day.
+    { id: 's-legacy', name: 'Previously shared', kind: 'folder', parentId: SHARED_ROOT_ID, owner: mei, modifiedAt: at('2026-12-01', '00:00'), restricted: true, grants: [{ principalId: 'everyone', level: 'viewer' }], description: 'Content that was shared before folders. Each item keeps the access it had. Move it to a team folder when ready.' },
+    { id: 'l-exec', name: 'Executive summary', kind: 'dashboard', parentId: 's-legacy', owner: priya, modifiedAt: at('2026-10-21', '09:00'), builtOn: ['s-rev-budget', 's-pipeline'], restricted: true, grants: [{ principalId: 'everyone', level: 'viewer' }], description: 'Sat in the shared system folder, where everyone could open it.', tags: ['kpi'] },
+    { id: 'l-pricing-vis', name: 'Price bands', kind: 'visual', parentId: 's-legacy', owner: tom, modifiedAt: at('2026-09-12', '14:30'), visualType: 'Bars', builtOn: ['s-opps'], restricted: true, grants: [{ principalId: 'g-sales', level: 'editor' }, { principalId: john, level: 'viewer' }] },
+    { id: 'l-pricing', name: 'Pricing review', kind: 'dashboard', parentId: 's-legacy', owner: tom, modifiedAt: at('2026-09-14', '10:10'), builtOn: ['l-pricing-vis'], restricted: true, grants: [{ principalId: 'g-sales', level: 'editor' }, { principalId: john, level: 'commenter' }] },
+    // A published workspace source: everyone has Data access without Read, as today. Its owner was deleted.
+    { id: 'l-tickets', name: 'Support tickets', kind: 'data-source', parentId: 's-legacy', owner: sam, modifiedAt: at('2026-08-19', '16:00'), connector: 'postgresql', restricted: true, grants: [{ principalId: 'everyone', level: 'data' }, { principalId: 'g-sales', level: 'viewer' }], tags: ['support'], cache: true },
+    { id: 'l-tickets-vis', name: 'Tickets by priority', kind: 'visual', parentId: 's-legacy', owner: sam, modifiedAt: at('2026-08-20', '11:25'), visualType: 'Pie', builtOn: ['l-tickets'], restricted: true, grants: [{ principalId: 'everyone', level: 'viewer' }], tags: ['support'] },
+
     // Owner only: John does not see this folder at all.
     { id: 's-people', name: 'People', kind: 'folder', parentId: SHARED_ROOT_ID, owner: mei, modifiedAt: at('2026-11-20', '12:00'), restricted: true, grants: [] },
-    { id: 's-hris', name: 'Headcount', kind: 'data-source', parentId: 's-people', owner: mei, modifiedAt: at('2026-11-20', '12:00'), connector: 'postgresql', rowSecurityRules: 3, columnSecurity: true },
+    { id: 's-hris', name: 'Headcount', kind: 'data-source', parentId: 's-people', owner: mei, modifiedAt: at('2026-11-20', '12:00'), connector: 'postgresql',
+      rowFilters: [{ id: 'rf-team', name: 'Own team', assigneeIds: ['everyone'], field: 'Owner', operator: 'is', values: 'user attribute: team' }],
+      fieldRules: [{ id: 'fr-pay', assigneeIds: ['everyone'], mode: 'forbid', fields: ['Cost'] }],
+    },
     { id: 's-headcount', name: 'Headcount plan', kind: 'dashboard', parentId: 's-people', owner: mei, modifiedAt: at('2026-11-19', '10:10'), builtOn: ['s-hris'] },
   ];
 }
@@ -674,6 +1123,8 @@ const nodes = ref<LibraryNode[]>(seedNodes());
 const undoSnapshot = ref<LibraryNode[] | null>(null);
 /** Favorites are personal: one list of ids per person. */
 const favorites = ref<Record<string, string[]>>({ john: ['s-close', 's-growth', 'p-checkin'] });
+/** Every tag of the tenant, in use or not. */
+const tagCatalog = ref<string[]>([...SEED_TAGS]);
 
 function commit(next: LibraryNode[]): void {
   undoSnapshot.value = nodes.value;
@@ -714,7 +1165,7 @@ export function useLibrary() {
   function createItem(
     parentId: string,
     kind: LibraryItemKind,
-    extra: Pick<LibraryNode, 'builtOn' | 'visualType'> = {},
+    extra: Pick<LibraryNode, 'builtOn' | 'visualType' | 'name'> = {},
   ): string {
     const id = nextId(kind);
     const hasConnector = kind === 'connection' || kind === 'data-source';
@@ -722,13 +1173,13 @@ export function useLibrary() {
       ...nodes.value,
       {
         id,
-        name: uniqueName(nodes.value, parentId, `Untitled ${KIND_LABEL[kind].toLowerCase()}`, kind),
+        connector: hasConnector ? 'postgresql' : null,
+        ...extra,
+        name: uniqueName(nodes.value, parentId, extra.name ?? `Untitled ${KIND_LABEL[kind].toLowerCase()}`, kind),
         kind,
         parentId,
         owner: currentUserId.value,
         modifiedAt: new Date().toISOString(),
-        connector: hasConnector ? 'postgresql' : null,
-        ...extra,
       },
     ]);
     return id;
@@ -747,13 +1198,16 @@ export function useLibrary() {
 
   function move(sourceIds: string[], targetId: string, options: TransferOptions = {}): boolean {
     if (!checkTransfer(nodes.value, sourceIds, targetId, 'move', currentUserId.value).ok) return false;
-    commit(moveNodes(nodes.value, sourceIds, targetId, options));
+    commit(moveNodes(nodes.value, sourceIds, targetId, { ...options, actorId: currentUserId.value }));
     return true;
   }
 
   function copy(sourceIds: string[], targetId: string, options: TransferOptions = {}): string[] {
     if (!checkTransfer(nodes.value, sourceIds, targetId, 'copy', currentUserId.value).ok) return [];
-    const result = copyNodes(nodes.value, sourceIds, targetId, currentUserId.value, options);
+    const result = copyNodes(nodes.value, sourceIds, targetId, currentUserId.value, {
+      ...options,
+      actorId: currentUserId.value,
+    });
     commit(result.nodes);
     return result.createdIds;
   }
@@ -787,6 +1241,25 @@ export function useLibrary() {
     commit(nodes.value.map((entry) => (entry.id === id ? { ...entry, owner: newOwnerId, grants } : entry)));
   }
 
+  /** Changes one item's settings, e.g. its tags or schedules. */
+  function patch(id: string, changes: Partial<LibraryNode>): void {
+    commit(nodes.value.map((entry) => (entry.id === id ? { ...entry, ...changes } : entry)));
+  }
+
+  /** Attaches tags. Names the tenant does not have yet are added to it. */
+  function setTags(id: string, tags: string[]): void {
+    const known = new Set(tagCatalog.value.map((tag) => tag.toLowerCase()));
+    const fresh = tags.filter((tag) => !known.has(tag.toLowerCase()));
+    if (fresh.length > 0) tagCatalog.value = [...tagCatalog.value, ...fresh].sort((a, b) => a.localeCompare(b));
+    patch(id, { tags: tags.length > 0 ? [...tags].sort((a, b) => a.localeCompare(b)) : undefined });
+  }
+
+  function handOver(ids: string[], toUserId: string): boolean {
+    if (!checkHandOver(nodes.value, ids, currentUserId.value).ok) return false;
+    commit(handOverNodes(nodes.value, ids, toUserId));
+    return true;
+  }
+
   /** Reverts the last change. Returns false when there is nothing to undo. */
   function undo(): boolean {
     if (!undoSnapshot.value) return false;
@@ -799,6 +1272,7 @@ export function useLibrary() {
     nodes,
     currentUserId,
     favoriteIds,
+    tagCatalog,
     toggleFavorite,
     createFolder,
     createItem,
@@ -808,6 +1282,9 @@ export function useLibrary() {
     remove,
     setAccess,
     transferOwnership,
+    patch,
+    setTags,
+    handOver,
     undo,
   };
 }

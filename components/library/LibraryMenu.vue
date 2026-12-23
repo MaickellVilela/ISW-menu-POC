@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import type { LibraryCommand, LibraryMenuEntry } from '~/composables/libraryMenu';
 
 /** Context menu opened at a screen position; it keeps itself inside the viewport. */
@@ -15,11 +15,14 @@ const emit = defineEmits<{
   close: [];
 }>();
 
+/** A menu with switches keeps room for the check mark on every entry, so the labels line up. */
+const hasSwitches = computed(() => props.entries.some((entry) => entry.checked != null));
+
 const menu = ref<HTMLElement | null>(null);
 const position = ref({ left: props.x, top: props.y });
 
 function items(): HTMLElement[] {
-  return Array.from(menu.value?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []);
+  return Array.from(menu.value?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? []);
 }
 
 function focusItem(offset: number): void {
@@ -91,8 +94,9 @@ onBeforeUnmount(() => {
         <!-- A disabled entry stays focusable so its reason can be read. -->
         <button
           type="button"
-          role="menuitem"
-          class="flex w-full items-center justify-between gap-6 px-3 py-2 text-left text-sm focus:outline-none"
+          :role="entry.checked != null ? 'menuitemcheckbox' : 'menuitem'"
+          :aria-checked="entry.checked != null ? entry.checked : undefined"
+          class="flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-sm focus:outline-none"
           :class="
             entry.disabled
               ? 'cursor-not-allowed text-subtle focus:bg-canvas'
@@ -102,7 +106,19 @@ onBeforeUnmount(() => {
           :title="entry.disabled ? entry.reason : undefined"
           @click="!entry.disabled && emit('select', entry.command)"
         >
-          <span class="min-w-0">
+          <svg
+            v-if="hasSwitches"
+            viewBox="0 0 24 24"
+            class="-ml-0.5 h-4 w-4 flex-shrink-0 text-brand"
+            :class="entry.checked ? '' : 'invisible'"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.4"
+            aria-hidden="true"
+          >
+            <path d="M5 12.5l4.5 4.5L19 7.5" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+          <span class="min-w-0 flex-1">
             <span class="block">{{ entry.label }}</span>
             <span v-if="entry.disabled && entry.reason" class="block max-w-[15rem] text-[11px] leading-4">
               {{ entry.reason }}

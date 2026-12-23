@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { ref, watch, nextTick, onMounted, onBeforeUnmount } from 'vue';
+import { computed, ref, watch, nextTick, onMounted, onBeforeUnmount } from 'vue';
 
 import MenuItem from './MenuItem.vue';
+import { currentUserId, findUser } from '~/composables/libraryAccess';
+import { KIND_PATH, LIBRARY_PATH, type LibraryItemKind } from '~/composables/useLibrary';
 import SimbaLogo from '~/assets/images/simba-logo.svg';
 import HideLeftSideBarIcon from '~/assets/images/hide-left-side-bar-fill.svg';
 import ArrowLeftIcon from '~/assets/images/arrow-left-s-line.svg';
@@ -13,6 +15,10 @@ import ViewsIcon from '~/assets/images/artboard-fill.svg';
 import WorkspaceIcon from '~/assets/images/workspace-fill.svg';
 import DataIcon from '~/assets/images/database-2-fill.svg';
 import BusinessIcon from '~/assets/images/pie-chart-2-fill.svg';
+import ConnectionsIcon from '~/assets/images/plug-fill.svg';
+import VisualsIcon from '~/assets/images/bar-chart-fill.svg';
+import DashboardsIcon from '~/assets/images/layout-grid-fill.svg';
+import ReportsIcon from '~/assets/images/file-list-fill.svg';
 import AdminIcon from '~/assets/images/tree-node.svg';
 import HelpIcon from '~/assets/images/question-line.svg';
 import AvatarIcon from '~/assets/images/Avatar.svg';
@@ -49,15 +55,37 @@ watch(isCollapsed, (newValue) => {
     closeAvatarMenu();
 });
 
-const menuItems = [
+interface SideMenuEntry {
+  name: string;
+  icon: string;
+  route?: string;
+  /** Other addresses that belong to this entry, such as the canvas of a data source. */
+  also?: string[];
+  /** Set on the type pages: the one type the page lists. */
+  kind?: LibraryItemKind;
+}
+
+const allMenuItems: SideMenuEntry[] = [
   { name: 'Home', icon: HomeIcon, route: '/' },
   { name: 'Workspaces', icon: WorkspaceIcon, route: '/workspace' },
-  { name: 'Library', icon: AllContentIcon, route: '/library' },
+  { name: 'Library', icon: AllContentIcon, route: LIBRARY_PATH },
   { name: 'Projects', icon: ProjectsIcon },
   { name: 'Views', icon: ViewsIcon },
-  { name: 'Data Sources', icon: DataIcon, route: '/data-sources' },
+  // The type pages: the Library's folders, one type each.
+  { name: 'Connections', icon: ConnectionsIcon, route: KIND_PATH.connection, kind: 'connection' },
+  { name: 'Data Sources', icon: DataIcon, route: KIND_PATH['data-source'], also: ['/data-sources'], kind: 'data-source' },
+  { name: 'Visuals', icon: VisualsIcon, route: KIND_PATH.visual, kind: 'visual' },
+  { name: 'Dashboards', icon: DashboardsIcon, route: KIND_PATH.dashboard, kind: 'dashboard' },
+  { name: 'Reports', icon: ReportsIcon, route: KIND_PATH.report, kind: 'report' },
   { name: 'Business', icon: BusinessIcon },
 ];
+
+/** Someone who has only some of the type pages sees neither the Library nor the other type pages. */
+const menuItems = computed(() => {
+  const pages = findUser(currentUserId.value)?.pages;
+  if (!pages) return allMenuItems;
+  return allMenuItems.filter((item) => (item.kind ? pages.includes(item.kind) : item.route !== LIBRARY_PATH));
+});
 
 const bottomMenuItems = [
     { name: 'Administration', icon: AdminIcon },
